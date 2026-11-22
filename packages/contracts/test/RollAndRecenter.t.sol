@@ -152,6 +152,50 @@ contract RollAndRecenterTest is DepthHandoffFixture {
         assertEq(job.pendingRange.tickUpper, 420);
     }
 
+    function test_aFlashSwapInTheRollBlockDoesNotMoveTheRange() public {
+        vm.warp(start + EPOCH);
+        moveTo(900);
+        roll(jobId);
+        assertEq(hook.getJob(jobId).pendingRange.deadline, 0);
+    }
+
+    function test_aMissedDeadlineLetsAnotherVaultTakeOverWithoutAnExitRequest() public {
+        holdThenRoll(450);
+        uint64 deadline = uint64(start + EPOCH + GRACE);
+        depositAt(vaultB, NEXT_LOWER, NEXT_UPPER, FLOOR, SALT);
+        vm.warp(deadline);
+        vm.expectRevert(DepthHandoffHook.NoExitOpen.selector);
+        takeOver(vaultB, jobId);
+
+        vm.warp(deadline + 1 hours);
+        vm.expectEmit(address(hook));
+        emit DepthHandoffHook.RollMissed(jobId, address(vaultA), deadline);
+        takeOver(vaultB, jobId);
+
+        assertEq(hook.getJob(jobId).holder, address(vaultB));
+        assertEq(boundJob(vaultA), 0);
+        assertEq(hook.credits(address(vaultA)), BUDGET * (deadline - start) / TERM);
+        assertEq(hook.credits(issuer), BUDGET * (deadline + 1 hours - start) / TERM - hook.credits(address(vaultA)));
+    }
+
+    function testFuzz_lateRecenterAfterAnotherRollSplitsTheWholeBudget(uint32 lateBy) public {
+        holdThenRoll(450);
+        uint256 deadline = start + EPOCH + GRACE;
+        uint256 recenteredAt = start + 2 * EPOCH + bound(lateBy, 0, GRACE);
+        vm.warp(start + 2 * EPOCH);
+        roll(jobId);
+
+        vm.warp(recenteredAt);
+        recenterWith(vaultA, jobId, FLOOR, SALT);
+        vm.warp(start + TERM);
+
+        uint256 refund = BUDGET * (recenteredAt - start) / TERM - BUDGET * (deadline - start) / TERM;
+        assertEq(claim(vaultA, jobId), BUDGET - refund);
+        vm.prank(issuer);
+        assertEq(hook.claim(jobId), refund);
+        assertEq(reward.balanceOf(address(hook)), 0);
+    }
+
     function test_onlyTheHolderRecenters() public {
         holdThenRoll(450);
         depositAt(vaultB, NEXT_LOWER, NEXT_UPPER, FLOOR, SALT);

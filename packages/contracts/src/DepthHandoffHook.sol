@@ -47,6 +47,18 @@ contract DepthHandoffHook is BaseHook {
         uint64 deadline;
     }
 
+    struct Standby {
+        bytes32 salt;
+        address previous;
+        address next;
+    }
+
+    struct StandbyQueue {
+        address first;
+        address last;
+        mapping(address vault => Standby) entries;
+    }
+
     struct JobParams {
         uint128 floorL;
         int24 width;
@@ -115,6 +127,9 @@ contract DepthHandoffHook is BaseHook {
         int24 tickUpper
     );
     event ExitRequested(uint256 indexed jobId, address indexed holder);
+    event RollMissed(uint256 indexed jobId, address indexed holder, uint64 deadline);
+    event StandbyRegistered(uint256 indexed jobId, address indexed vault, bytes32 salt);
+    event StandbyRemoved(uint256 indexed jobId, address indexed vault);
     event HandedOff(
         uint256 indexed jobId, address indexed from, address indexed to, bytes32 oldPosition, bytes32 newPosition
     );
@@ -140,6 +155,8 @@ contract DepthHandoffHook is BaseHook {
     /// @notice The job a position was last bound to. An entry whose job is not live is vacant.
     mapping(PoolId poolId => mapping(bytes32 positionKey => uint256 jobId)) public positionJob;
     mapping(address account => uint256 amount) public credits;
+    mapping(uint256 jobId => uint64 deadline) private missedDeadline;
+    mapping(uint256 jobId => StandbyQueue) private standby;
     /// @notice Each pool's time-weighted tick, recorded after every swap.
     mapping(PoolId poolId => Observation) public observations;
 
@@ -194,7 +211,7 @@ contract DepthHandoffHook is BaseHook {
     function accept(uint256 jobId, bytes32 salt) external {
         Job storage job = jobs[jobId];
         if (job.status != Status.Pending) revert NotPending();
-        bytes32 position = _bind(jobId, job, salt);
+        bytes32 position = _bind(jobId, job, msg.sender, salt);
         job.status = Status.Active;
         job.startsAt = uint64(block.timestamp);
         job.endsAt = uint64(block.timestamp) + job.term;
@@ -211,6 +228,8 @@ contract DepthHandoffHook is BaseHook {
         if (!_isLive(job)) revert NotActive();
         if (!_rollDue(job)) revert TooEarlyToRoll();
 
+        _checkpoint(jobId, job);
+
         int56 cumulative = observations[job.poolId].cumulativeAt(uint32(block.timestamp));
         int24 meanTick =
             TickObservation.meanTick(job.cumulativeAtLastRoll, cumulative, uint32(block.timestamp - job.lastRollAt));
@@ -222,6 +241,7 @@ contract DepthHandoffHook is BaseHook {
         uint64 deadline;
         if (tickLower == job.range.tickLower) {
             delete job.pendingRange;
+            delete missedDeadline[jobId];
         } else {
             deadline = uint64(block.timestamp) + job.graceWindow;
             job.pendingRange = PendingRange(tickLower, tickUpper, deadline);
@@ -238,8 +258,8 @@ contract DepthHandoffHook is BaseHook {
         if (job.pendingRange.deadline == 0) revert NoPendingRange();
         bytes32 oldPosition = job.boundPosition;
 
-        _checkpoint(job);
-        bytes32 newPosition = _bind(jobId, job, salt);
+        _checkpoint(jobId, job);
+        bytes32 newPosition = _bind(jobId, job, msg.sender, salt);
         delete positionJob[job.poolId][oldPosition];
         emit Recentered(jobId, msg.sender, oldPosition, newPosition, job.range.tickLower, job.range.tickUpper);
     }
@@ -259,23 +279,80 @@ contract DepthHandoffHook is BaseHook {
     function takeOver(uint256 jobId, bytes32 salt) external {
         Job storage job = jobs[jobId];
         if (!_isLive(job)) revert NotActive();
-        if (!job.exitRequested) revert NoExitOpen();
+        if (!_exitOpen(jobId, job)) revert NoExitOpen();
+        _takeOver(jobId, job, msg.sender, salt);
+    }
+
+    function registerStandby(uint256 jobId, bytes32 salt) external {
+        Job storage job = jobs[jobId];
+        if (!_isLive(job)) revert NotActive();
+        if (msg.sender == job.holder) revert CallerIsHolder();
+        _validatePosition(job, _positionKey(job, msg.sender, salt));
+
+        StandbyQueue storage queue = standby[jobId];
+        if (!_isRegistered(queue, msg.sender)) {
+            if (queue.last == address(0)) queue.first = msg.sender;
+            else queue.entries[queue.last].next = msg.sender;
+            queue.entries[msg.sender].previous = queue.last;
+            queue.last = msg.sender;
+        }
+        queue.entries[msg.sender].salt = salt;
+        emit StandbyRegistered(jobId, msg.sender, salt);
+    }
+
+    function removeStandby(uint256 jobId) external {
+        _removeStandby(jobId, msg.sender);
+    }
+
+    function fillExit(uint256 jobId) external {
+        Job storage job = jobs[jobId];
+        if (!_isLive(job) || !_exitOpen(jobId, job)) return;
+
+        StandbyQueue storage queue = standby[jobId];
+        for (address vault = queue.first; vault != address(0); vault = queue.entries[vault].next) {
+            bytes32 salt = queue.entries[vault].salt;
+            bytes32 position = _positionKey(job, vault, salt);
+            if (vault == job.holder || _isLive(jobs[positionJob[job.poolId][position]])) continue;
+            if (poolManager.getPositionLiquidity(job.poolId, position) < job.floorL) continue;
+            _takeOver(jobId, job, vault, salt);
+            return;
+        }
+    }
+
+    function _takeOver(uint256 jobId, Job storage job, address successor, bytes32 salt) private {
         address from = job.holder;
-        if (msg.sender == from) revert CallerIsHolder();
+        if (successor == from) revert CallerIsHolder();
         bytes32 oldPosition = job.boundPosition;
 
-        _checkpoint(job);
-        bytes32 newPosition = _bind(jobId, job, salt);
+        _checkpoint(jobId, job);
+        bytes32 newPosition = _bind(jobId, job, successor, salt);
         delete positionJob[job.poolId][oldPosition];
         job.exitRequested = false;
-        emit HandedOff(jobId, from, msg.sender, oldPosition, newPosition);
+        _removeStandby(jobId, successor);
+        emit HandedOff(jobId, from, successor, oldPosition, newPosition);
+    }
+
+    function _isRegistered(StandbyQueue storage queue, address vault) private view returns (bool) {
+        return queue.first == vault || queue.entries[vault].previous != address(0);
+    }
+
+    function _removeStandby(uint256 jobId, address vault) private {
+        StandbyQueue storage queue = standby[jobId];
+        if (!_isRegistered(queue, vault)) return;
+        Standby memory entry = queue.entries[vault];
+        if (entry.previous == address(0)) queue.first = entry.next;
+        else queue.entries[entry.previous].next = entry.next;
+        if (entry.next == address(0)) queue.last = entry.previous;
+        else queue.entries[entry.next].previous = entry.previous;
+        delete queue.entries[vault];
+        emit StandbyRemoved(jobId, vault);
     }
 
     /// @notice Credits the job's holder with the pay vested since the last checkpoint, then sends the caller all of
     /// its credits across jobs. Any account may claim against any job id.
     function claim(uint256 jobId) external returns (uint256 amount) {
         Job storage job = jobs[jobId];
-        if (job.status == Status.Active) _checkpoint(job);
+        if (job.status == Status.Active) _checkpoint(jobId, job);
         amount = credits[msg.sender];
         if (amount == 0) return 0;
         credits[msg.sender] = 0;
@@ -332,18 +409,27 @@ contract DepthHandoffHook is BaseHook {
 
     /// @dev Binds the caller's position at `salt` in the job's required range, which must be vacant and hold the
     /// floor. The required range becomes the job's range and nothing is left pending.
-    function _bind(uint256 jobId, Job storage job, bytes32 salt) private returns (bytes32 position) {
+    function _bind(uint256 jobId, Job storage job, address vault, bytes32 salt) private returns (bytes32 position) {
+        position = _positionKey(job, vault, salt);
+        _validatePosition(job, position);
+        positionJob[job.poolId][position] = jobId;
+        job.holder = vault;
+        job.boundPosition = position;
+        job.boundSalt = salt;
+        job.range = _requiredRange(job);
+        delete job.pendingRange;
+        delete missedDeadline[jobId];
+    }
+
+    function _positionKey(Job storage job, address vault, bytes32 salt) private view returns (bytes32) {
         Range memory required = _requiredRange(job);
-        position = Position.calculatePositionKey(msg.sender, required.tickLower, required.tickUpper, salt);
+        return Position.calculatePositionKey(vault, required.tickLower, required.tickUpper, salt);
+    }
+
+    function _validatePosition(Job storage job, bytes32 position) private view {
         if (_isLive(jobs[positionJob[job.poolId][position]])) revert PositionAlreadyBound();
         uint128 liquidity = poolManager.getPositionLiquidity(job.poolId, position);
         if (liquidity < job.floorL) revert PositionTooSmall(liquidity, job.floorL);
-        positionJob[job.poolId][position] = jobId;
-        job.holder = msg.sender;
-        job.boundPosition = position;
-        job.boundSalt = salt;
-        job.range = required;
-        delete job.pendingRange;
     }
 
     /// @dev The range a newly bound position must be in: the pending range while one is open, else the job's range.
@@ -360,9 +446,30 @@ contract DepthHandoffHook is BaseHook {
         return job.epochLength == 0 ? 0 : job.lastRollAt + job.epochLength;
     }
 
-    function _checkpoint(Job storage job) private {
+    function _exitOpen(uint256 jobId, Job storage job) private view returns (bool) {
+        return job.exitRequested || missedDeadline[jobId] != 0 || _deadlinePassed(job);
+    }
+
+    function _deadlinePassed(Job storage job) private view returns (bool) {
+        uint64 deadline = job.pendingRange.deadline;
+        return deadline != 0 && deadline < job.endsAt && block.timestamp > deadline;
+    }
+
+    function _checkpoint(uint256 jobId, Job storage job) private {
         uint256 vested = PayMath.vested(job.budget, block.timestamp - job.startsAt, job.term);
-        credits[job.holder] += vested - job.accountedVested;
+        uint64 deadline = missedDeadline[jobId];
+        if (deadline == 0 && _deadlinePassed(job)) {
+            deadline = job.pendingRange.deadline;
+            missedDeadline[jobId] = deadline;
+            emit RollMissed(jobId, job.holder, deadline);
+        }
+
+        uint256 holderVested = vested;
+        if (deadline != 0) {
+            holderVested = PayMath.vested(job.budget, deadline - job.startsAt, job.term);
+            credits[job.issuer] += vested - (holderVested > job.accountedVested ? holderVested : job.accountedVested);
+        }
+        if (holderVested > job.accountedVested) credits[job.holder] += holderVested - job.accountedVested;
         job.accountedVested = vested;
     }
 

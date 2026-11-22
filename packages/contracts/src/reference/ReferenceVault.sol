@@ -67,6 +67,14 @@ contract ReferenceVault is IUnlockCallback {
         hook.takeOver(jobId, salt);
     }
 
+    function registerStandby(uint256 jobId, bytes32 salt) external onlyOwner {
+        hook.registerStandby(jobId, salt);
+    }
+
+    function removeStandby(uint256 jobId) external onlyOwner {
+        hook.removeStandby(jobId);
+    }
+
     /// @notice Claims this vault's pay through `jobId` and forwards it to the owner.
     function claim(uint256 jobId) external onlyOwner returns (uint256 amount) {
         amount = hook.claim(jobId);

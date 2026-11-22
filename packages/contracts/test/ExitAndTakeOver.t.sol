@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {Vm} from "forge-std/Vm.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {DepthHandoffHook} from "../src/DepthHandoffHook.sol";
@@ -144,10 +145,70 @@ contract ExitAndTakeOverTest is DepthHandoffFixture {
         deposit(vaultB, FLOOR);
         bytes32 before = snapshot();
 
+        vm.recordLogs();
         takeOver(vaultB, jobId);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 transfer = keccak256("Transfer(address,address,uint256)");
+        for (uint256 i; i < logs.length; ++i) {
+            assertFalse(logs[i].emitter == address(reward) && logs[i].topics[0] == transfer);
+        }
 
         assertEq(snapshot(), before);
         assertEq(boundJob(vaultB), jobId);
+    }
+
+    function test_fillUsesRegistrationOrderAndIsIdempotent() public {
+        ReferenceVault vaultC = newVault("vault C");
+        deposit(vaultB, FLOOR);
+        deposit(vaultC, FLOOR);
+        registerStandby(vaultB);
+        registerStandby(vaultC);
+
+        hook.fillExit(jobId);
+        assertEq(hook.getJob(jobId).holder, address(vaultA));
+        requestExit(vaultA, jobId);
+        hook.fillExit(jobId);
+        hook.fillExit(jobId);
+        assertEq(hook.getJob(jobId).holder, address(vaultB));
+        assertEq(boundJob(vaultA), 0);
+        assertEq(boundJob(vaultB), jobId);
+
+        requestExit(vaultB, jobId);
+        hook.fillExit(jobId);
+        assertEq(hook.getJob(jobId).holder, address(vaultC));
+    }
+
+    function test_fillSkipsAVaultThatDroppedBelowTheFloor() public {
+        ReferenceVault vaultC = newVault("vault C");
+        deposit(vaultB, FLOOR);
+        deposit(vaultC, FLOOR);
+        registerStandby(vaultB);
+        registerStandby(vaultC);
+        withdraw(vaultB, 1);
+
+        requestExit(vaultA, jobId);
+        hook.fillExit(jobId);
+        assertEq(hook.getJob(jobId).holder, address(vaultC));
+    }
+
+    function test_reregisteringAfterWithdrawalOfConsentJoinsTheBack() public {
+        ReferenceVault vaultC = newVault("vault C");
+        deposit(vaultB, FLOOR);
+        deposit(vaultC, FLOOR);
+        registerStandby(vaultB);
+        registerStandby(vaultC);
+        vm.prank(ownerOf[vaultB]);
+        vaultB.removeStandby(jobId);
+        registerStandby(vaultB);
+
+        requestExit(vaultA, jobId);
+        hook.fillExit(jobId);
+        assertEq(hook.getJob(jobId).holder, address(vaultC));
+    }
+
+    function registerStandby(ReferenceVault vault) internal {
+        vm.prank(ownerOf[vault]);
+        vault.registerStandby(jobId, SALT);
     }
 
     function snapshot() internal view returns (bytes32) {
