@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {Test} from "forge-std/Test.sol";
+import {Deployers, MockERC20} from "@uniswap/v4-core/test/utils/Deployers.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {DepthHandoffHook} from "../../src/DepthHandoffHook.sol";
+
+/// @notice A PoolManager, a pool whose hook is a DepthHandoffHook at a flag-valid address, and a funded issuer.
+abstract contract DepthHandoffFixture is Test, Deployers {
+    uint128 internal constant FLOOR = 100e18;
+    int24 internal constant WIDTH = 1200;
+    int24 internal constant LOWER = -600;
+    int24 internal constant UPPER = 600;
+    uint32 internal constant TERM = 9 days;
+    uint256 internal constant BUDGET = 9_000e18;
+
+    address internal constant HOOK_ADDRESS = address(uint160(Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG) | (0x4444 << 144));
+
+    DepthHandoffHook internal hook;
+    MockERC20 internal reward;
+    address internal issuer = makeAddr("issuer");
+
+    function setUp() public virtual {
+        deployFreshManagerAndRouters();
+        deployMintAndApprove2Currencies();
+        reward = new MockERC20("Reward", "RWD", 18);
+        hook = deployHook(IERC20(address(reward)), HOOK_ADDRESS);
+        (key,) = initPool(currency0, currency1, IHooks(address(hook)), 3000, 60, SQRT_PRICE_1_1);
+
+        reward.mint(issuer, 1_000_000e18);
+        vm.prank(issuer);
+        reward.approve(address(hook), type(uint256).max);
+    }
+
+    function deployHook(IERC20 rewardToken, address at) internal returns (DepthHandoffHook) {
+        deployCodeTo("DepthHandoffHook.sol:DepthHandoffHook", abi.encode(manager, rewardToken), at);
+        return DepthHandoffHook(at);
+    }
+}
