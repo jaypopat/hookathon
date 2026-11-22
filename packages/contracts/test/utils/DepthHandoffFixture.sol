@@ -160,6 +160,47 @@ abstract contract DepthHandoffFixture is Test, Deployers {
         return currency1.balanceOf(account);
     }
 
+    function depositAt(ReferenceVault vault, int24 lower, int24 upper, uint128 liquidity, bytes32 salt) internal {
+        vm.prank(ownerOf[vault]);
+        vault.deposit(key, lower, upper, liquidity, salt);
+    }
+
+    function withdrawAt(ReferenceVault vault, int24 lower, int24 upper, uint128 liquidity, bytes32 salt) internal {
+        vm.prank(ownerOf[vault]);
+        vault.withdraw(key, lower, upper, liquidity, salt);
+    }
+
+    function liquidityAt(ReferenceVault vault, int24 lower, int24 upper, bytes32 salt) internal view returns (uint128) {
+        return
+            manager.getPositionLiquidity(key.toId(), Position.calculatePositionKey(address(vault), lower, upper, salt));
+    }
+
+    function boundJobAt(ReferenceVault vault, int24 lower, int24 upper, bytes32 salt) internal view returns (uint256) {
+        return hook.positionJob(key.toId(), Position.calculatePositionKey(address(vault), lower, upper, salt));
+    }
+
+    function takeOver(ReferenceVault vault, uint256 jobId, bytes32 salt) internal {
+        vm.prank(ownerOf[vault]);
+        vault.takeOver(jobId, salt);
+    }
+
+    function roll(uint256 jobId) internal {
+        vm.prank(makeAddr("keeper"));
+        hook.roll(jobId);
+    }
+
+    function recenter(ReferenceVault vault, uint256 jobId, bytes32 salt) internal {
+        vm.prank(ownerOf[vault]);
+        vault.recenter(jobId, salt);
+    }
+
+    /// @dev Funds `vault`'s position at `salt` in the job's pending range with `liquidity` and recenters onto it.
+    function recenterWith(ReferenceVault vault, uint256 jobId, uint128 liquidity, bytes32 salt) internal {
+        DepthHandoffHook.PendingRange memory pending = hook.getJob(jobId).pendingRange;
+        depositAt(vault, pending.tickLower, pending.tickUpper, liquidity, salt);
+        recenter(vault, jobId, salt);
+    }
+
     /// @dev Full-range liquidity owned by the test router, which no job can bind, so swaps have depth to move.
     function addBackgroundLiquidity() internal {
         modifyLiquidityRouter.modifyLiquidity(

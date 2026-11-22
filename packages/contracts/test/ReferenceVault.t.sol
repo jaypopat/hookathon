@@ -38,6 +38,8 @@ contract ReferenceVaultTest is DepthHandoffFixture {
         vm.expectRevert(ReferenceVault.NotOwner.selector);
         vault.accept(1, SALT);
         vm.expectRevert(ReferenceVault.NotOwner.selector);
+        vault.recenter(1, SALT);
+        vm.expectRevert(ReferenceVault.NotOwner.selector);
         vault.requestExit(1);
         vm.expectRevert(ReferenceVault.NotOwner.selector);
         vault.takeOver(1, SALT);

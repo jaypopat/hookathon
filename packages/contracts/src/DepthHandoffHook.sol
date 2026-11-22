@@ -20,8 +20,9 @@ import {Observation, TickObservation} from "./libraries/TickObservation.sol";
 /// @title Depth Handoff
 /// @notice Issuers post paid jobs for liquidity in a range. A vault binds a position it owns in PoolManager to a
 /// job, and this hook vetoes any removal that would take the bound position below the job's floor until the term
-/// ends. A holder that requests an exit is released when another vault binds a qualifying position in its place.
-/// The hook never owns positions and never modifies liquidity.
+/// ends. A rolling job's range follows the pool's time-weighted tick each epoch, and the holder recenters into the
+/// new range within a grace window. A holder that requests an exit is released when another vault binds a
+/// qualifying position in its place. The hook never owns positions and never modifies liquidity.
 contract DepthHandoffHook is BaseHook {
     using SafeERC20 for IERC20;
     using StateLibrary for IPoolManager;
@@ -69,6 +70,8 @@ contract DepthHandoffHook is BaseHook {
         uint64 endsAt;
         int24 tickSpacing;
         int24 maxShiftTicks;
+        uint64 lastRollAt;
+        int56 cumulativeAtLastRoll;
         uint256 budget;
         Range range;
         PendingRange pendingRange;
@@ -90,8 +93,26 @@ contract DepthHandoffHook is BaseHook {
         uint256 budget
     );
     event JobCanceled(uint256 indexed jobId, uint256 refund);
+    /// @param nextRollAt When the first roll is due, or 0 for a fixed-range job.
     event Accepted(
-        uint256 indexed jobId, address indexed holder, bytes32 position, bytes32 salt, uint64 startsAt, uint64 endsAt
+        uint256 indexed jobId,
+        address indexed holder,
+        bytes32 position,
+        bytes32 salt,
+        uint64 startsAt,
+        uint64 endsAt,
+        uint64 nextRollAt
+    );
+    /// @notice The required range is now `[tickLower, tickUpper)` and the holder must recenter into it by
+    /// `deadline`. A `deadline` of 0 means the range did not move and nothing is due.
+    event Rolled(uint256 indexed jobId, int24 tickLower, int24 tickUpper, uint64 deadline, uint64 nextRollAt);
+    event Recentered(
+        uint256 indexed jobId,
+        address indexed holder,
+        bytes32 oldPosition,
+        bytes32 newPosition,
+        int24 tickLower,
+        int24 tickUpper
     );
     event ExitRequested(uint256 indexed jobId, address indexed holder);
     event HandedOff(
@@ -109,6 +130,8 @@ contract DepthHandoffHook is BaseHook {
     error NotHolder();
     error NoExitOpen();
     error CallerIsHolder();
+    error TooEarlyToRoll();
+    error NoPendingRange();
 
     IERC20 public immutable rewardToken;
 
@@ -175,7 +198,50 @@ contract DepthHandoffHook is BaseHook {
         job.status = Status.Active;
         job.startsAt = uint64(block.timestamp);
         job.endsAt = uint64(block.timestamp) + job.term;
-        emit Accepted(jobId, msg.sender, position, salt, job.startsAt, job.endsAt);
+        job.lastRollAt = uint64(block.timestamp);
+        job.cumulativeAtLastRoll = observations[job.poolId].cumulativeAt(uint32(block.timestamp));
+        emit Accepted(jobId, msg.sender, position, salt, job.startsAt, job.endsAt, _nextRollAt(job));
+    }
+
+    /// @notice Moves a rolling job's required range once an epoch has passed since the last roll. Anyone can call
+    /// it. The new range is centered on the pool's mean tick since the last roll, at most `maxShiftTicks` from the
+    /// last required range, and the holder has `graceWindow` seconds to recenter into it.
+    function roll(uint256 jobId) external {
+        Job storage job = jobs[jobId];
+        if (!_isLive(job)) revert NotActive();
+        if (!_rollDue(job)) revert TooEarlyToRoll();
+
+        int56 cumulative = observations[job.poolId].cumulativeAt(uint32(block.timestamp));
+        int24 meanTick =
+            TickObservation.meanTick(job.cumulativeAtLastRoll, cumulative, uint32(block.timestamp - job.lastRollAt));
+        (int24 tickLower, int24 tickUpper) =
+            RangeMath.rollToward(_requiredRange(job).tickLower, job.width, job.tickSpacing, meanTick, job.maxShiftTicks);
+        job.lastRollAt = uint64(block.timestamp);
+        job.cumulativeAtLastRoll = cumulative;
+
+        uint64 deadline;
+        if (tickLower == job.range.tickLower) {
+            delete job.pendingRange;
+        } else {
+            deadline = uint64(block.timestamp) + job.graceWindow;
+            job.pendingRange = PendingRange(tickLower, tickUpper, deadline);
+        }
+        emit Rolled(jobId, tickLower, tickUpper, deadline, _nextRollAt(job));
+    }
+
+    /// @notice Moves the holder's binding onto its position at `salt` in the pending range, which becomes the job's
+    /// range, and releases the old position.
+    function recenter(uint256 jobId, bytes32 salt) external {
+        Job storage job = jobs[jobId];
+        if (!_isLive(job)) revert NotActive();
+        if (msg.sender != job.holder) revert NotHolder();
+        if (job.pendingRange.deadline == 0) revert NoPendingRange();
+        bytes32 oldPosition = job.boundPosition;
+
+        _checkpoint(job);
+        bytes32 newPosition = _bind(jobId, job, salt);
+        delete positionJob[job.poolId][oldPosition];
+        emit Recentered(jobId, msg.sender, oldPosition, newPosition, job.range.tickLower, job.range.tickUpper);
     }
 
     /// @notice Signals that the holder wants out. The floor still applies until another vault takes over.
@@ -187,8 +253,9 @@ contract DepthHandoffHook is BaseHook {
         emit ExitRequested(jobId, msg.sender);
     }
 
-    /// @notice Moves a job with an open exit request onto the caller's position in the job's range. The outgoing
-    /// holder is credited the pay vested so far and its position is released. No tokens move.
+    /// @notice Moves a job with an open exit request onto the caller's position in the job's required range, which
+    /// is the pending range while one is open. The outgoing holder is credited the pay vested so far and its
+    /// position is released. No tokens move.
     function takeOver(uint256 jobId, bytes32 salt) external {
         Job storage job = jobs[jobId];
         if (!_isLive(job)) revert NotActive();
@@ -225,6 +292,11 @@ contract DepthHandoffHook is BaseHook {
         return _isLive(jobs[jobId]);
     }
 
+    /// @notice Whether `roll` would succeed now.
+    function rollDue(uint256 jobId) external view returns (bool) {
+        return _rollDue(jobs[jobId]);
+    }
+
     /// @dev Reverts a removal that would leave a position bound to a live job below the job's floor. Fee
     /// collection is a zero delta and always passes.
     function _beforeRemoveLiquidity(
@@ -258,9 +330,11 @@ contract DepthHandoffHook is BaseHook {
         return (IHooks.afterSwap.selector, 0);
     }
 
-    /// @dev Binds the caller's position at `salt` in the job's range, which must be vacant and hold the floor.
+    /// @dev Binds the caller's position at `salt` in the job's required range, which must be vacant and hold the
+    /// floor. The required range becomes the job's range and nothing is left pending.
     function _bind(uint256 jobId, Job storage job, bytes32 salt) private returns (bytes32 position) {
-        position = Position.calculatePositionKey(msg.sender, job.range.tickLower, job.range.tickUpper, salt);
+        Range memory required = _requiredRange(job);
+        position = Position.calculatePositionKey(msg.sender, required.tickLower, required.tickUpper, salt);
         if (_isLive(jobs[positionJob[job.poolId][position]])) revert PositionAlreadyBound();
         uint128 liquidity = poolManager.getPositionLiquidity(job.poolId, position);
         if (liquidity < job.floorL) revert PositionTooSmall(liquidity, job.floorL);
@@ -268,6 +342,22 @@ contract DepthHandoffHook is BaseHook {
         job.holder = msg.sender;
         job.boundPosition = position;
         job.boundSalt = salt;
+        job.range = required;
+        delete job.pendingRange;
+    }
+
+    /// @dev The range a newly bound position must be in: the pending range while one is open, else the job's range.
+    function _requiredRange(Job storage job) private view returns (Range memory) {
+        PendingRange storage pending = job.pendingRange;
+        return pending.deadline == 0 ? job.range : Range(pending.tickLower, pending.tickUpper);
+    }
+
+    function _rollDue(Job storage job) private view returns (bool) {
+        return _isLive(job) && job.epochLength != 0 && block.timestamp >= _nextRollAt(job);
+    }
+
+    function _nextRollAt(Job storage job) private view returns (uint64) {
+        return job.epochLength == 0 ? 0 : job.lastRollAt + job.epochLength;
     }
 
     function _checkpoint(Job storage job) private {

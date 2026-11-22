@@ -29,7 +29,7 @@ contract AcceptAndEnforceTest is DepthHandoffFixture {
         uint64 startsAt = uint64(block.timestamp);
 
         vm.expectEmit(address(hook));
-        emit DepthHandoffHook.Accepted(jobId, address(vaultA), positionKey(vaultA), SALT, startsAt, startsAt + TERM);
+        emit DepthHandoffHook.Accepted(jobId, address(vaultA), positionKey(vaultA), SALT, startsAt, startsAt + TERM, 0);
         accept(vaultA, jobId);
 
         DepthHandoffHook.Job memory job = hook.getJob(jobId);

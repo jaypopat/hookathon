@@ -55,6 +55,10 @@ contract ReferenceVault is IUnlockCallback {
         hook.accept(jobId, salt);
     }
 
+    function recenter(uint256 jobId, bytes32 salt) external onlyOwner {
+        hook.recenter(jobId, salt);
+    }
+
     function requestExit(uint256 jobId) external onlyOwner {
         hook.requestExit(jobId);
     }
