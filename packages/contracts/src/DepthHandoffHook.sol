@@ -7,6 +7,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -82,10 +83,16 @@ contract DepthHandoffHook is BaseHook {
         uint256 budget
     );
     event JobCanceled(uint256 indexed jobId, uint256 refund);
+    event Accepted(
+        uint256 indexed jobId, address indexed holder, bytes32 position, bytes32 salt, uint64 startsAt, uint64 endsAt
+    );
 
     error BadParams();
     error NotIssuer();
     error NotPending();
+    error PositionTooSmall(uint128 liquidity, uint128 floorL);
+    error PositionAlreadyBound();
+    error BelowFloor(uint256 jobId, uint128 currentL, uint128 floorL);
 
     IERC20 public immutable rewardToken;
 
@@ -136,6 +143,17 @@ contract DepthHandoffHook is BaseHook {
         emit JobCanceled(jobId, job.budget);
     }
 
+    /// @notice Binds the caller's position in the job's range to the job and starts the term.
+    function accept(uint256 jobId, bytes32 salt) external {
+        Job storage job = jobs[jobId];
+        if (job.status != Status.Pending) revert NotPending();
+        bytes32 position = _bind(jobId, job, salt);
+        job.status = Status.Active;
+        job.startsAt = uint64(block.timestamp);
+        job.endsAt = uint64(block.timestamp) + job.term;
+        emit Accepted(jobId, msg.sender, position, salt, job.startsAt, job.endsAt);
+    }
+
     function getJob(uint256 jobId) external view returns (Job memory) {
         return jobs[jobId];
     }
@@ -145,13 +163,37 @@ contract DepthHandoffHook is BaseHook {
         return _isLive(jobs[jobId]);
     }
 
-    function _beforeRemoveLiquidity(address, PoolKey calldata, ModifyLiquidityParams calldata, bytes calldata)
-        internal
-        pure
-        override
-        returns (bytes4)
-    {
+    /// @dev Reverts a removal that would leave a position bound to a live job below the job's floor. Fee
+    /// collection is a zero delta and always passes.
+    function _beforeRemoveLiquidity(
+        address sender,
+        PoolKey calldata key,
+        ModifyLiquidityParams calldata params,
+        bytes calldata
+    ) internal view override returns (bytes4) {
+        PoolId poolId = key.toId();
+        bytes32 position = Position.calculatePositionKey(sender, params.tickLower, params.tickUpper, params.salt);
+        uint256 jobId = positionJob[poolId][position];
+        Job storage job = jobs[jobId];
+        if (_isLive(job)) {
+            uint128 currentL = poolManager.getPositionLiquidity(poolId, position);
+            if (int256(uint256(currentL)) + params.liquidityDelta < int256(uint256(job.floorL))) {
+                revert BelowFloor(jobId, currentL, job.floorL);
+            }
+        }
         return IHooks.beforeRemoveLiquidity.selector;
+    }
+
+    /// @dev Binds the caller's position at `salt` in the job's range, which must be vacant and hold the floor.
+    function _bind(uint256 jobId, Job storage job, bytes32 salt) private returns (bytes32 position) {
+        position = Position.calculatePositionKey(msg.sender, job.range.tickLower, job.range.tickUpper, salt);
+        if (_isLive(jobs[positionJob[job.poolId][position]])) revert PositionAlreadyBound();
+        uint128 liquidity = poolManager.getPositionLiquidity(job.poolId, position);
+        if (liquidity < job.floorL) revert PositionTooSmall(liquidity, job.floorL);
+        positionJob[job.poolId][position] = jobId;
+        job.holder = msg.sender;
+        job.boundPosition = position;
+        job.boundSalt = salt;
     }
 
     function _openingRange(PoolKey calldata key, JobParams calldata params) private view returns (Range memory) {

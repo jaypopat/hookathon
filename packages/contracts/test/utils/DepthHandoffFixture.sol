@@ -6,22 +6,33 @@ import {Deployers, MockERC20} from "@uniswap/v4-core/test/utils/Deployers.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
+import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {DepthHandoffHook} from "../../src/DepthHandoffHook.sol";
+import {ReferenceVault} from "../../src/reference/ReferenceVault.sol";
 
-/// @notice A PoolManager, a pool whose hook is a DepthHandoffHook at a flag-valid address, and a funded issuer.
+/// @notice A PoolManager, a pool whose hook is a DepthHandoffHook at a flag-valid address, a funded issuer, and
+/// helpers that drive ReferenceVaults through their owners.
 abstract contract DepthHandoffFixture is Test, Deployers {
+    using StateLibrary for IPoolManager;
+
     uint128 internal constant FLOOR = 100e18;
     int24 internal constant WIDTH = 1200;
     int24 internal constant LOWER = -600;
     int24 internal constant UPPER = 600;
     uint32 internal constant TERM = 9 days;
     uint256 internal constant BUDGET = 9_000e18;
+    bytes32 internal constant SALT = bytes32(0);
 
     address internal constant HOOK_ADDRESS = address(uint160(Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG) | (0x4444 << 144));
 
     DepthHandoffHook internal hook;
     MockERC20 internal reward;
     address internal issuer = makeAddr("issuer");
+    mapping(ReferenceVault vault => address owner) internal ownerOf;
 
     function setUp() public virtual {
         deployFreshManagerAndRouters();
@@ -48,6 +59,71 @@ abstract contract DepthHandoffFixture is Test, Deployers {
     function postJob(DepthHandoffHook.JobParams memory params) internal returns (uint256) {
         vm.prank(issuer);
         return hook.postJob(key, params);
+    }
+
+    function newVault(string memory name) internal returns (ReferenceVault vault) {
+        address owner = makeAddr(string.concat(name, " owner"));
+        vault = new ReferenceVault(manager, hook, owner);
+        vm.label(address(vault), name);
+        ownerOf[vault] = owner;
+        MockERC20(Currency.unwrap(currency0)).mint(address(vault), 1_000e18);
+        MockERC20(Currency.unwrap(currency1)).mint(address(vault), 1_000e18);
+    }
+
+    function deposit(ReferenceVault vault, uint128 liquidity) internal {
+        deposit(vault, liquidity, SALT);
+    }
+
+    function deposit(ReferenceVault vault, uint128 liquidity, bytes32 salt) internal {
+        vm.prank(ownerOf[vault]);
+        vault.deposit(key, LOWER, UPPER, liquidity, salt);
+    }
+
+    function withdraw(ReferenceVault vault, uint128 liquidity) internal {
+        vm.prank(ownerOf[vault]);
+        vault.withdraw(key, LOWER, UPPER, liquidity, SALT);
+    }
+
+    function accept(ReferenceVault vault, uint256 jobId) internal {
+        accept(vault, jobId, SALT);
+    }
+
+    function accept(ReferenceVault vault, uint256 jobId, bytes32 salt) internal {
+        vm.prank(ownerOf[vault]);
+        vault.accept(jobId, salt);
+    }
+
+    function liquidityOf(ReferenceVault vault) internal view returns (uint128) {
+        return manager.getPositionLiquidity(key.toId(), positionKey(vault));
+    }
+
+    function positionKey(ReferenceVault vault) internal pure returns (bytes32) {
+        return Position.calculatePositionKey(address(vault), LOWER, UPPER, SALT);
+    }
+
+    function boundJob(ReferenceVault vault) internal view returns (uint256) {
+        return hook.positionJob(key.toId(), positionKey(vault));
+    }
+
+    /// @dev PoolManager wraps a hook's revert with the hook's address and the callback selector.
+    function expectBelowFloor(uint256 jobId, uint128 currentL) internal {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CustomRevert.WrappedError.selector,
+                address(hook),
+                IHooks.beforeRemoveLiquidity.selector,
+                abi.encodeWithSelector(DepthHandoffHook.BelowFloor.selector, jobId, currentL, FLOOR),
+                abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+            )
+        );
+    }
+
+    function balance0(address account) internal view returns (uint256) {
+        return currency0.balanceOf(account);
+    }
+
+    function balance1(address account) internal view returns (uint256) {
+        return currency1.balanceOf(account);
     }
 
     function deployHook(IERC20 rewardToken, address at) internal returns (DepthHandoffHook) {
