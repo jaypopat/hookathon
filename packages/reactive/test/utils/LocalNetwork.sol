@@ -21,6 +21,7 @@ abstract contract LocalNetwork is Test {
     uint256 internal constant CRON1000 = uint256(keccak256("Cron1000(uint256)"));
     /// @dev The Unichain Sepolia proxy keeps _extraGas + _maxChargeGas for itself (measured in WP0).
     uint256 internal constant PROXY_RESERVED_GAS = 130_000;
+    uint256 internal constant MAX_JOBS_PER_TICK = 10;
 
     FakeSystem internal system;
     FakeCron internal cron;
@@ -36,7 +37,7 @@ abstract contract LocalNetwork is Test {
         system = FakeSystem(SYSTEM);
         cron = FakeCron(CRON);
         hook = new MockHook();
-        reactive = new DepthHandoffReactive(UNICHAIN_SEPOLIA, address(hook), CRON100);
+        reactive = new DepthHandoffReactive(UNICHAIN_SEPOLIA, address(hook), CRON100, MAX_JOBS_PER_TICK);
         callback = new DepthHandoffCallback(hook, IPayable(payable(PROXY)), address(reactive));
         reactive.setCallback(address(callback));
         vm.recordLogs();
