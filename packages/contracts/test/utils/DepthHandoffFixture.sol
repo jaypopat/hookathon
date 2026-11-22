@@ -35,6 +35,21 @@ abstract contract DepthHandoffFixture is Test, Deployers {
         reward.approve(address(hook), type(uint256).max);
     }
 
+    function defaultParams() internal pure returns (DepthHandoffHook.JobParams memory) {
+        return DepthHandoffHook.JobParams({
+            floorL: FLOOR, width: WIDTH, epochLength: 0, graceWindow: 0, term: TERM, budget: BUDGET
+        });
+    }
+
+    function postJob() internal returns (uint256) {
+        return postJob(defaultParams());
+    }
+
+    function postJob(DepthHandoffHook.JobParams memory params) internal returns (uint256) {
+        vm.prank(issuer);
+        return hook.postJob(key, params);
+    }
+
     function deployHook(IERC20 rewardToken, address at) internal returns (DepthHandoffHook) {
         deployCodeTo("DepthHandoffHook.sol:DepthHandoffHook", abi.encode(manager, rewardToken), at);
         return DepthHandoffHook(at);
