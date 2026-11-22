@@ -93,6 +93,16 @@ abstract contract DepthHandoffFixture is Test, Deployers {
         vault.accept(jobId, salt);
     }
 
+    function requestExit(ReferenceVault vault, uint256 jobId) internal {
+        vm.prank(ownerOf[vault]);
+        vault.requestExit(jobId);
+    }
+
+    function takeOver(ReferenceVault vault, uint256 jobId) internal {
+        vm.prank(ownerOf[vault]);
+        vault.takeOver(jobId, SALT);
+    }
+
     function claim(ReferenceVault vault, uint256 jobId) internal returns (uint256) {
         vm.prank(ownerOf[vault]);
         return vault.claim(jobId);

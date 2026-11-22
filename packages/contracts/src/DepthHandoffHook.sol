@@ -87,6 +87,10 @@ contract DepthHandoffHook is BaseHook {
     event Accepted(
         uint256 indexed jobId, address indexed holder, bytes32 position, bytes32 salt, uint64 startsAt, uint64 endsAt
     );
+    event ExitRequested(uint256 indexed jobId, address indexed holder);
+    event HandedOff(
+        uint256 indexed jobId, address indexed from, address indexed to, bytes32 oldPosition, bytes32 newPosition
+    );
     event Claimed(address indexed account, uint256 amount);
 
     error BadParams();
@@ -95,6 +99,10 @@ contract DepthHandoffHook is BaseHook {
     error PositionTooSmall(uint128 liquidity, uint128 floorL);
     error PositionAlreadyBound();
     error BelowFloor(uint256 jobId, uint128 currentL, uint128 floorL);
+    error NotActive();
+    error NotHolder();
+    error NoExitOpen();
+    error CallerIsHolder();
 
     IERC20 public immutable rewardToken;
 
@@ -154,6 +162,32 @@ contract DepthHandoffHook is BaseHook {
         job.startsAt = uint64(block.timestamp);
         job.endsAt = uint64(block.timestamp) + job.term;
         emit Accepted(jobId, msg.sender, position, salt, job.startsAt, job.endsAt);
+    }
+
+    /// @notice Signals that the holder wants out. The floor still applies until another vault takes over.
+    function requestExit(uint256 jobId) external {
+        Job storage job = jobs[jobId];
+        if (!_isLive(job)) revert NotActive();
+        if (msg.sender != job.holder) revert NotHolder();
+        job.exitRequested = true;
+        emit ExitRequested(jobId, msg.sender);
+    }
+
+    /// @notice Moves a job with an open exit request onto the caller's position in the job's range. The outgoing
+    /// holder is credited the pay vested so far and its position is released. No tokens move.
+    function takeOver(uint256 jobId, bytes32 salt) external {
+        Job storage job = jobs[jobId];
+        if (!_isLive(job)) revert NotActive();
+        if (!job.exitRequested) revert NoExitOpen();
+        address from = job.holder;
+        if (msg.sender == from) revert CallerIsHolder();
+        bytes32 oldPosition = job.boundPosition;
+
+        _checkpoint(job);
+        bytes32 newPosition = _bind(jobId, job, salt);
+        delete positionJob[job.poolId][oldPosition];
+        job.exitRequested = false;
+        emit HandedOff(jobId, from, msg.sender, oldPosition, newPosition);
     }
 
     /// @notice Credits the job's holder with the pay vested since the last checkpoint, then sends the caller all of
