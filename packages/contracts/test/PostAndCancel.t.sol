@@ -3,7 +3,6 @@ pragma solidity ^0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
-import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -97,16 +96,45 @@ contract PostAndCancelTest is DepthHandoffFixture {
         expectPostReverts(params);
     }
 
-    function test_rejectsRollingJobs() public {
-        DepthHandoffHook.JobParams memory params = defaultParams();
-        params.epochLength = 1 days;
-        params.graceWindow = 1 hours;
+    function test_postsARollingJob() public {
+        uint256 jobId = postJob(rollingParams());
+        DepthHandoffHook.Job memory job = hook.getJob(jobId);
+        assertEq(job.epochLength, EPOCH);
+        assertEq(job.graceWindow, GRACE);
+        assertEq(job.maxShiftTicks, MAX_SHIFT);
+        assertEq(job.tickSpacing, key.tickSpacing);
+        assertEq(job.range.tickLower, LOWER);
+        assertEq(job.range.tickUpper, UPPER);
+    }
+
+    function test_rejectsAGraceWindowThatIsNotShorterThanTheEpoch() public {
+        DepthHandoffHook.JobParams memory params = rollingParams();
+        params.graceWindow = EPOCH;
         expectPostReverts(params);
+
+        params.graceWindow = EPOCH - 1;
+        postJob(params);
+    }
+
+    function test_rejectsAMaxShiftThatIsNotAPositiveMultipleOfTheSpacing() public {
+        int24[3] memory shifts = [int24(0), -60, 90];
+        for (uint256 i; i < shifts.length; i++) {
+            DepthHandoffHook.JobParams memory params = rollingParams();
+            params.maxShiftTicks = shifts[i];
+            expectPostReverts(params);
+        }
+    }
+
+    function test_aFixedJobIgnoresTheRollParameters() public {
+        DepthHandoffHook.JobParams memory params = defaultParams();
+        params.graceWindow = 2 days;
+        params.maxShiftTicks = 7;
+        postJob(params);
     }
 
     function test_rejectsAFeeOnTransferRewardToken() public {
         FeeOnTransferToken taxed = new FeeOnTransferToken();
-        address at = address(uint160(Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG) | (0x7777 << 144));
+        address at = address(HOOK_FLAGS | (0x7777 << 144));
         DepthHandoffHook taxedHook = deployHook(IERC20(address(taxed)), at);
         (PoolKey memory taxedKey,) = initPool(currency0, currency1, IHooks(at), 3000, 60, SQRT_PRICE_1_1);
         taxed.mint(issuer, BUDGET);

@@ -11,9 +11,11 @@ import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
-import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {PayMath} from "./libraries/PayMath.sol";
 import {RangeMath} from "./libraries/RangeMath.sol";
+import {Observation, TickObservation} from "./libraries/TickObservation.sol";
 
 /// @title Depth Handoff
 /// @notice Issuers post paid jobs for liquidity in a range. A vault binds a position it owns in PoolManager to a
@@ -23,6 +25,7 @@ import {RangeMath} from "./libraries/RangeMath.sol";
 contract DepthHandoffHook is BaseHook {
     using SafeERC20 for IERC20;
     using StateLibrary for IPoolManager;
+    using TickObservation for Observation;
 
     /// @notice Stored lifecycle. An Active job expires at `endsAt` with no further call.
     enum Status {
@@ -48,6 +51,7 @@ contract DepthHandoffHook is BaseHook {
         int24 width;
         uint32 epochLength;
         uint32 graceWindow;
+        int24 maxShiftTicks;
         uint32 term;
         uint256 budget;
     }
@@ -63,6 +67,8 @@ contract DepthHandoffHook is BaseHook {
         uint32 term;
         uint64 startsAt;
         uint64 endsAt;
+        int24 tickSpacing;
+        int24 maxShiftTicks;
         uint256 budget;
         Range range;
         PendingRange pendingRange;
@@ -111,6 +117,8 @@ contract DepthHandoffHook is BaseHook {
     /// @notice The job a position was last bound to. An entry whose job is not live is vacant.
     mapping(PoolId poolId => mapping(bytes32 positionKey => uint256 jobId)) public positionJob;
     mapping(address account => uint256 amount) public credits;
+    /// @notice Each pool's time-weighted tick, recorded after every swap.
+    mapping(PoolId poolId => Observation) public observations;
 
     constructor(IPoolManager manager, IERC20 reward) BaseHook(manager) {
         rewardToken = reward;
@@ -118,13 +126,17 @@ contract DepthHandoffHook is BaseHook {
 
     function getHookPermissions() public pure override returns (Hooks.Permissions memory permissions) {
         permissions.beforeRemoveLiquidity = true;
+        permissions.afterSwap = true;
     }
 
-    /// @notice Escrows `params.budget` and opens a job whose range is centered on the pool's current tick.
-    /// @dev Rolling ranges (`epochLength > 0`) are not supported yet and are rejected.
+    /// @notice Escrows `params.budget` and opens a job whose range is centered on the pool's current tick. A
+    /// rolling job (`epochLength > 0`) needs a grace window shorter than its epoch and a positive `maxShiftTicks`
+    /// on the pool's tick grid.
     function postJob(PoolKey calldata key, JobParams calldata params) external returns (uint256 jobId) {
-        Range memory range = _openingRange(key, params);
+        (Range memory range, int24 tick) = _openingRange(key, params);
         _escrow(params.budget);
+        PoolId poolId = key.toId();
+        if (observations[poolId].time == 0) observations[poolId] = Observation(tick, uint32(block.timestamp), 0);
 
         jobId = ++jobCount;
         Job storage job = jobs[jobId];
@@ -132,9 +144,11 @@ contract DepthHandoffHook is BaseHook {
         job.status = Status.Pending;
         job.epochLength = params.epochLength;
         job.graceWindow = params.graceWindow;
-        job.poolId = key.toId();
+        job.poolId = poolId;
         job.floorL = params.floorL;
         job.width = params.width;
+        job.tickSpacing = key.tickSpacing;
+        job.maxShiftTicks = params.maxShiftTicks;
         job.term = params.term;
         job.budget = params.budget;
         job.range = range;
@@ -232,6 +246,18 @@ contract DepthHandoffHook is BaseHook {
         return IHooks.beforeRemoveLiquidity.selector;
     }
 
+    /// @dev Observation only: records the pool's tick after the swap and returns no delta.
+    function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
+        internal
+        override
+        returns (bytes4, int128)
+    {
+        PoolId poolId = key.toId();
+        (, int24 tick,,) = poolManager.getSlot0(poolId);
+        observations[poolId] = observations[poolId].record(tick, uint32(block.timestamp));
+        return (IHooks.afterSwap.selector, 0);
+    }
+
     /// @dev Binds the caller's position at `salt` in the job's range, which must be vacant and hold the floor.
     function _bind(uint256 jobId, Job storage job, bytes32 salt) private returns (bytes32 position) {
         position = Position.calculatePositionKey(msg.sender, job.range.tickLower, job.range.tickUpper, salt);
@@ -250,15 +276,24 @@ contract DepthHandoffHook is BaseHook {
         job.accountedVested = vested;
     }
 
-    function _openingRange(PoolKey calldata key, JobParams calldata params) private view returns (Range memory) {
+    function _openingRange(PoolKey calldata key, JobParams calldata params)
+        private
+        view
+        returns (Range memory range, int24 tick)
+    {
         if (address(key.hooks) != address(this)) revert BadParams();
-        (uint160 sqrtPriceX96, int24 tick,,) = poolManager.getSlot0(key.toId());
+        uint160 sqrtPriceX96;
+        (sqrtPriceX96, tick,,) = poolManager.getSlot0(key.toId());
         if (sqrtPriceX96 == 0) revert BadParams();
         if (!RangeMath.isValidWidth(params.width, key.tickSpacing)) revert BadParams();
         if (params.floorL == 0 || params.term == 0 || params.budget == 0) revert BadParams();
-        if (params.epochLength != 0) revert BadParams();
-        (int24 tickLower, int24 tickUpper) = RangeMath.centeredOn(tick, params.width, key.tickSpacing);
-        return Range(tickLower, tickUpper);
+        if (
+            params.epochLength != 0
+                && (params.graceWindow >= params.epochLength
+                    || params.maxShiftTicks <= 0
+                    || params.maxShiftTicks % key.tickSpacing != 0)
+        ) revert BadParams();
+        (range.tickLower, range.tickUpper) = RangeMath.centeredOn(tick, params.width, key.tickSpacing);
     }
 
     /// @dev Pulls exactly `amount` of the reward token, which rules out fee-on-transfer tokens.

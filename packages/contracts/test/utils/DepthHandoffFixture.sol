@@ -9,8 +9,11 @@ import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 import {Position} from "@uniswap/v4-core/src/libraries/Position.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import {PoolSwapTest} from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
 import {DepthHandoffHook} from "../../src/DepthHandoffHook.sol";
 import {ReferenceVault} from "../../src/reference/ReferenceVault.sol";
 
@@ -26,8 +29,12 @@ abstract contract DepthHandoffFixture is Test, Deployers {
     uint32 internal constant TERM = 9 days;
     uint256 internal constant BUDGET = 9_000e18;
     bytes32 internal constant SALT = bytes32(0);
+    uint32 internal constant EPOCH = 1 days;
+    uint32 internal constant GRACE = 1 hours;
+    int24 internal constant MAX_SHIFT = 600;
 
-    address internal constant HOOK_ADDRESS = address(uint160(Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG) | (0x4444 << 144));
+    uint160 internal constant HOOK_FLAGS = Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG | Hooks.AFTER_SWAP_FLAG;
+    address internal constant HOOK_ADDRESS = address(HOOK_FLAGS | (0x4444 << 144));
 
     DepthHandoffHook internal hook;
     MockERC20 internal reward;
@@ -48,8 +55,16 @@ abstract contract DepthHandoffFixture is Test, Deployers {
 
     function defaultParams() internal pure returns (DepthHandoffHook.JobParams memory) {
         return DepthHandoffHook.JobParams({
-            floorL: FLOOR, width: WIDTH, epochLength: 0, graceWindow: 0, term: TERM, budget: BUDGET
+            floorL: FLOOR, width: WIDTH, epochLength: 0, graceWindow: 0, maxShiftTicks: 0, term: TERM, budget: BUDGET
         });
+    }
+
+    /// @dev A daily roll with an hour's grace and a clamp of half the width.
+    function rollingParams() internal pure returns (DepthHandoffHook.JobParams memory params) {
+        params = defaultParams();
+        params.epochLength = EPOCH;
+        params.graceWindow = GRACE;
+        params.maxShiftTicks = MAX_SHIFT;
     }
 
     function postJob() internal returns (uint256) {
@@ -143,6 +158,38 @@ abstract contract DepthHandoffFixture is Test, Deployers {
 
     function balance1(address account) internal view returns (uint256) {
         return currency1.balanceOf(account);
+    }
+
+    /// @dev Full-range liquidity owned by the test router, which no job can bind, so swaps have depth to move.
+    function addBackgroundLiquidity() internal {
+        modifyLiquidityRouter.modifyLiquidity(
+            key,
+            ModifyLiquidityParams({
+                tickLower: TickMath.minUsableTick(key.tickSpacing),
+                tickUpper: TickMath.maxUsableTick(key.tickSpacing),
+                liquidityDelta: 1_000e18,
+                salt: 0
+            }),
+            ZERO_BYTES
+        );
+    }
+
+    /// @dev Swaps the pool's price to `tick`. A target on a tick-bitmap boundary can land one tick below it when
+    /// approached from above, so tests pick targets off the spacing grid.
+    function moveTo(int24 tick) internal {
+        (uint160 price,,,) = manager.getSlot0(key.toId());
+        uint160 limit = TickMath.getSqrtPriceAtTick(tick);
+        if (limit == price) return;
+        swapRouter.swap(
+            key,
+            SwapParams({zeroForOne: limit < price, amountSpecified: -1e36, sqrtPriceLimitX96: limit}),
+            PoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            ZERO_BYTES
+        );
+    }
+
+    function currentTick() internal view returns (int24 tick) {
+        (, tick,,) = manager.getSlot0(key.toId());
     }
 
     function deployHook(IERC20 rewardToken, address at) internal returns (DepthHandoffHook) {

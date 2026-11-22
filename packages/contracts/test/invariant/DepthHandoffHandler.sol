@@ -52,6 +52,7 @@ contract DepthHandoffHandler is Test {
             width: UPPER - LOWER,
             epochLength: 0,
             graceWindow: 0,
+            maxShiftTicks: 0,
             term: uint32(bound(term, 1 hours, 30 days)),
             budget: bound(budget, 1, 1e24)
         });
