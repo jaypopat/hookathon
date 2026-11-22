@@ -31,4 +31,19 @@ library RangeMath {
         tickLower = int24(lower);
         tickUpper = int24(lower + width);
     }
+
+    /// @notice The range `centeredOn` gives for `target` once `target` is moved to within `maxShift` ticks of the
+    /// tick the range at `tickLower` is centered on. A `maxShift` on the grid keeps the move exact after rounding.
+    /// Assumes `isValidWidth(width, tickSpacing)` and a positive `maxShift`.
+    function rollToward(int24 tickLower, int24 width, int24 tickSpacing, int24 target, int24 maxShift)
+        internal
+        pure
+        returns (int24, int24)
+    {
+        int256 center = int256(tickLower) + width / tickSpacing / 2 * tickSpacing;
+        int256 clamped = target;
+        if (clamped > center + maxShift) clamped = center + maxShift;
+        if (clamped < center - maxShift) clamped = center - maxShift;
+        return centeredOn(int24(clamped), width, tickSpacing);
+    }
 }
