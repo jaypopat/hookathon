@@ -1,0 +1,10 @@
+{
+  "name": "depth-handoff",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '@depth-handoff/contracts' test",
+    "dev": "bun run --filter '@depth-handoff/web' dev"
+  }
+}
