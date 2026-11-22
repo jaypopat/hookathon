@@ -12,6 +12,7 @@ import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import {PayMath} from "./libraries/PayMath.sol";
 import {RangeMath} from "./libraries/RangeMath.sol";
 
 /// @title Depth Handoff
@@ -86,6 +87,7 @@ contract DepthHandoffHook is BaseHook {
     event Accepted(
         uint256 indexed jobId, address indexed holder, bytes32 position, bytes32 salt, uint64 startsAt, uint64 endsAt
     );
+    event Claimed(address indexed account, uint256 amount);
 
     error BadParams();
     error NotIssuer();
@@ -154,6 +156,18 @@ contract DepthHandoffHook is BaseHook {
         emit Accepted(jobId, msg.sender, position, salt, job.startsAt, job.endsAt);
     }
 
+    /// @notice Credits the job's holder with the pay vested since the last checkpoint, then sends the caller all of
+    /// its credits across jobs. Any account may claim against any job id.
+    function claim(uint256 jobId) external returns (uint256 amount) {
+        Job storage job = jobs[jobId];
+        if (job.status == Status.Active) _checkpoint(job);
+        amount = credits[msg.sender];
+        if (amount == 0) return 0;
+        credits[msg.sender] = 0;
+        rewardToken.safeTransfer(msg.sender, amount);
+        emit Claimed(msg.sender, amount);
+    }
+
     function getJob(uint256 jobId) external view returns (Job memory) {
         return jobs[jobId];
     }
@@ -194,6 +208,12 @@ contract DepthHandoffHook is BaseHook {
         job.holder = msg.sender;
         job.boundPosition = position;
         job.boundSalt = salt;
+    }
+
+    function _checkpoint(Job storage job) private {
+        uint256 vested = PayMath.vested(job.budget, block.timestamp - job.startsAt, job.term);
+        credits[job.holder] += vested - job.accountedVested;
+        job.accountedVested = vested;
     }
 
     function _openingRange(PoolKey calldata key, JobParams calldata params) private view returns (Range memory) {

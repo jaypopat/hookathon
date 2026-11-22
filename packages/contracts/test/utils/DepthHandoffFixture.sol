@@ -93,6 +93,15 @@ abstract contract DepthHandoffFixture is Test, Deployers {
         vault.accept(jobId, salt);
     }
 
+    function claim(ReferenceVault vault, uint256 jobId) internal returns (uint256) {
+        vm.prank(ownerOf[vault]);
+        return vault.claim(jobId);
+    }
+
+    function rewardOf(ReferenceVault vault) internal view returns (uint256) {
+        return reward.balanceOf(ownerOf[vault]);
+    }
+
     function liquidityOf(ReferenceVault vault) internal view returns (uint128) {
         return manager.getPositionLiquidity(key.toId(), positionKey(vault));
     }

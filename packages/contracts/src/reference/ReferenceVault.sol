@@ -55,6 +55,12 @@ contract ReferenceVault is IUnlockCallback {
         hook.accept(jobId, salt);
     }
 
+    /// @notice Claims this vault's pay through `jobId` and forwards it to the owner.
+    function claim(uint256 jobId) external onlyOwner returns (uint256 amount) {
+        amount = hook.claim(jobId);
+        if (amount != 0) hook.rewardToken().safeTransfer(owner, amount);
+    }
+
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         if (msg.sender != address(poolManager)) revert NotPoolManager();
         (PoolKey memory key, ModifyLiquidityParams memory params) = abi.decode(data, (PoolKey, ModifyLiquidityParams));
