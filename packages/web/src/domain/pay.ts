@@ -84,6 +84,10 @@ export function paySplit(job: Job, timeline: readonly TimelineEvent[], now: Seco
         checkpoint(e.at)
         payee = holder
         break
+      case 'rolled':
+        checkpoint(e.at)
+        if (e.deadline === 0) payee = holder
+        break
       case 'claimed':
         checkpoint(e.at)
         share(e.account, e.account === job.issuer ? 'issuer' : 'holder').claimed += e.amount
@@ -94,6 +98,13 @@ export function paySplit(job: Job, timeline: readonly TimelineEvent[], now: Seco
   }
 
   const total = vestedAt(job, now)
+  const deadline = job.pendingRange?.deadline
+  if (holder && payee === holder && deadline !== undefined && deadline < job.endsAt && now > deadline) {
+    const untilDeadline = vestedAt(job, deadline)
+    if (untilDeadline > accounted) share(holder, 'holder').accruing = untilDeadline - accounted
+    share(job.issuer, 'issuer').accruing = total - (untilDeadline > accounted ? untilDeadline : accounted)
+    return { shares: [...shares.values()], vested: total, unvested: job.budget - total }
+  }
   if (payee && total > accounted) share(payee, payee === holder ? 'holder' : 'issuer').accruing = total - accounted
   return { shares: [...shares.values()], vested: total, unvested: job.budget - total }
 }

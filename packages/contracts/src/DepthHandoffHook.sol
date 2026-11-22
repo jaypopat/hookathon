@@ -439,11 +439,13 @@ contract DepthHandoffHook is BaseHook {
     }
 
     function _rollDue(Job storage job) private view returns (bool) {
-        return _isLive(job) && job.epochLength != 0 && block.timestamp >= _nextRollAt(job);
+        uint64 next = _nextRollAt(job);
+        return _isLive(job) && next != 0 && block.timestamp >= next;
     }
 
     function _nextRollAt(Job storage job) private view returns (uint64) {
-        return job.epochLength == 0 ? 0 : job.lastRollAt + job.epochLength;
+        uint64 next = job.lastRollAt + job.epochLength;
+        return job.epochLength == 0 || next >= job.endsAt ? 0 : next;
     }
 
     function _exitOpen(uint256 jobId, Job storage job) private view returns (bool) {

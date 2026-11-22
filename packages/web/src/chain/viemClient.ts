@@ -40,6 +40,7 @@ const EMPTY: Snapshot = {
   timeline: [],
   positions: [],
   credits: new Map(),
+  priceHistory: new Map(),
   standby: new Map(),
   rewardToken: { symbol: '…', decimals: 18 },
   actors: [],
@@ -127,6 +128,8 @@ export class ViemClient implements DepthHandoffClient {
   private readonly blockTimes = new Map<bigint, number>()
   private readonly tokens = new Map<Address, Token>()
   private readonly claimJobs = new Map<Hex, bigint>()
+  /** Ticks seen while this client polls. The chain keeps no history this client can read cheaply. */
+  private readonly ticks = new Map<Hex, [number, number][]>()
   /** Reverts this client saw. They leave no logs, so the timeline would never show them otherwise. */
   private readonly localEvents: TimelineEvent[] = []
 
@@ -343,9 +346,9 @@ export class ViemClient implements DepthHandoffClient {
     const count = await this.public.readContract({ address: hook, abi: hookAbi, functionName: 'jobCount' })
     const ids = Array.from({ length: Number(count) }, (_, i) => BigInt(i + 1))
     const jobs = await Promise.all(
-      ids.map(async (id) =>
-        parseJob(id, (await this.public.readContract({ address: hook, abi: hookAbi, functionName: 'getJob', args: [id] })) as RawJob),
-      ),
+      ids.map(async (id) => parseJob(id, await this.public.readContract({
+        address: hook, abi: hookAbi, functionName: 'getJob', args: [id], blockNumber: latest.number,
+      }))),
     )
 
     const logs = await this.logsInChunks(
@@ -372,11 +375,21 @@ export class ViemClient implements DepthHandoffClient {
       if (a.hooks.toLowerCase() !== hook.toLowerCase()) continue
       const [token0, token1, tick] = await Promise.all([this.token(a.currency0), this.token(a.currency1), this.poolTick(a.id)])
       pools.set(a.id, { id: a.id, token0, token1, fee: a.fee, tickSpacing: a.tickSpacing, hooks: a.hooks, tick })
+      const seen = this.ticks.get(a.id) ?? []
+      if (seen.at(-1)?.[0] !== now) seen.push([now, tick])
+      this.ticks.set(a.id, seen)
     }
 
     const standby = new Map<bigint, StandbyEntry[]>()
     for (const e of timeline) {
-      if (e.kind === 'standbyRegistered') standby.set(e.jobId, [...(standby.get(e.jobId) ?? []).filter((s) => s.vault !== e.vault), { vault: e.vault, salt: e.salt }])
+      if (e.kind === 'standbyRegistered') {
+        const entries = standby.get(e.jobId) ?? []
+        const slot = entries.findIndex((entry) => entry.vault === e.vault)
+        const entry = { vault: e.vault, salt: e.salt }
+        if (slot === -1) entries.push(entry)
+        else entries[slot] = entry
+        standby.set(e.jobId, entries)
+      }
       if (e.kind === 'standbyRemoved' || e.kind === 'handedOff') {
         const vault = e.kind === 'handedOff' ? e.to : e.vault
         standby.set(e.jobId, (standby.get(e.jobId) ?? []).filter((s) => s.vault !== vault))
@@ -387,7 +400,7 @@ export class ViemClient implements DepthHandoffClient {
     const addPosition = async (job: Job, owner: Address, salt: Hex) => {
       const range = job.pendingRange && owner !== job.holder ? job.pendingRange : job.range
       const key = positionKey(owner, range, salt)
-      if (positions.some((p) => p.key === key)) return
+      if (positions.some((p) => p.poolId === job.poolId && p.key === key)) return
       positions.push({ key, owner, poolId: job.poolId, range: { lower: range.lower, upper: range.upper }, salt, liquidity: await this.positionLiquidity(job.poolId, key) })
     }
     await Promise.all(
@@ -429,6 +442,7 @@ export class ViemClient implements DepthHandoffClient {
       timeline,
       positions,
       credits,
+      priceHistory: new Map(this.ticks),
       standby,
       rewardToken: { symbol: reward.symbol, decimals: reward.decimals },
       actors,
@@ -438,7 +452,7 @@ export class ViemClient implements DepthHandoffClient {
     this.notify()
   }
 
-  private callFor(action: Action): Call {
+  private callFor(actor: Address, action: Action): Call {
     const { hook } = this.config
     const vault = this.config.vault
     const viaVault = (functionName: string, args: readonly unknown[]): Call => {
@@ -464,6 +478,10 @@ export class ViemClient implements DepthHandoffClient {
       case 'roll':
       case 'fillExit':
         return { address: hook, abi: hookAbi, functionName: action.type, args: [action.jobId] }
+      case 'claim':
+        return actor === vault
+          ? viaVault(action.type, [action.jobId])
+          : { address: hook, abi: hookAbi, functionName: action.type, args: [action.jobId] }
       case 'deposit':
       case 'withdraw':
         return viaVault(action.type, [poolKey(action.poolId), action.range.lower, action.range.upper, action.liquidity, action.salt])
@@ -474,7 +492,6 @@ export class ViemClient implements DepthHandoffClient {
         return viaVault(action.type, [action.jobId, action.salt])
       case 'requestExit':
       case 'removeStandby':
-      case 'claim':
         return viaVault(action.type, [action.jobId])
     }
   }
@@ -501,10 +518,11 @@ export class ViemClient implements DepthHandoffClient {
         }
       }
       if (action.type === 'postJob') await this.approveBudget(wallet, account, action.budget)
-      const call = this.callFor(action)
+      const call = this.callFor(actor, action)
       const { request } = await this.public.simulateContract({ ...call, account, chain } as Parameters<PublicClient['simulateContract']>[0])
       const hash = await wallet.writeContract(request as Parameters<typeof wallet.writeContract>[0])
-      await this.public.waitForTransactionReceipt({ hash })
+      const receipt = await this.public.waitForTransactionReceipt({ hash })
+      if (receipt.status !== 'success') throw new Error('The transaction reverted after submission.')
       await this.refresh()
       return { ok: true, tx: hash }
     } catch (e) {

@@ -27,7 +27,7 @@ export const UNICHAIN_SEPOLIA_POOL_MANAGER = getAddress('0x00b036b58a818b1bc34d5
 
 export function parseChainConfig(raw: RawChainConfig): { ok: true; config: ChainConfig } | { ok: false; error: string } {
   const rpcUrl = raw.rpcUrl?.trim()
-  if (!rpcUrl || !/^(https?|wss?):\/\//.test(rpcUrl)) return { ok: false, error: 'Set an RPC URL that starts with http:// or https://.' }
+  if (!rpcUrl || !/^https?:\/\//.test(rpcUrl)) return { ok: false, error: 'Set an RPC URL that starts with http:// or https://.' }
   const address = (value: string | undefined, what: string) => {
     const v = value?.trim()
     if (!v) return null
@@ -43,6 +43,8 @@ export function parseChainConfig(raw: RawChainConfig): { ok: true; config: Chain
   try {
     const hook = address(raw.hook, 'The hook address')
     if (!hook) return { ok: false, error: 'Set the hook address.' }
+    const logChunk = integer(raw.logChunk, 10_000n, 'The log chunk size')
+    if (logChunk === 0n) return { ok: false, error: 'The log chunk size must be positive.' }
     return {
       ok: true,
       config: {
@@ -51,7 +53,7 @@ export function parseChainConfig(raw: RawChainConfig): { ok: true; config: Chain
         poolManager: address(raw.poolManager, 'The PoolManager address') ?? UNICHAIN_SEPOLIA_POOL_MANAGER,
         vault: address(raw.vault, 'The vault address'),
         fromBlock: integer(raw.fromBlock, 0n, 'The start block'),
-        logChunk: integer(raw.logChunk, 10_000n, 'The log chunk size'),
+        logChunk,
       },
     }
   } catch (e) {

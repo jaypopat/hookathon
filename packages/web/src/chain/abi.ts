@@ -1,23 +1,12 @@
 import { parseAbi } from 'viem'
 
-/**
- * Hand-written ABI fragments for SPEC §7 with the §15.3 and §15.8 amendments. This is the only file that knows
- * the contract surface, so swapping in the generated ABI from `packages/contracts/out` touches nothing else.
- *
- * Shipped by WP1 (`DepthHandoffHook.sol` at 80b8c00): postJob, cancelPending, accept, requestExit, takeOver,
- * claim, getJob, jobCount, credits, rewardToken and their events and errors.
- *
- * Expected from WP2 and WP3 and written here from the spec ahead of them, so their exact shape is a guess:
- * `JobParams.maxShiftTicks`, the three `Job` fields after `accountedVested`, `nextRollAt` on `Accepted`, and
- * roll, rollDue, recenter, registerStandby, removeStandby, fillExit, Rolled, Recentered, RollMissed,
- * StandbyRegistered, StandbyRemoved, WrongRange and TooEarlyToRoll.
- */
+/** ABI fragments for the hook and its job tuple in Solidity declaration order. */
 export const hookAbi = parseAbi([
   'struct PoolKey { address currency0; address currency1; uint24 fee; int24 tickSpacing; address hooks; }',
   'struct JobParams { uint128 floorL; int24 width; uint32 epochLength; uint32 graceWindow; int24 maxShiftTicks; uint32 term; uint256 budget; }',
   'struct Range { int24 tickLower; int24 tickUpper; }',
   'struct PendingRange { int24 tickLower; int24 tickUpper; uint64 deadline; }',
-  'struct Job { address issuer; uint8 status; uint32 epochLength; uint32 graceWindow; bytes32 poolId; uint128 floorL; int24 width; uint32 term; uint64 startsAt; uint64 endsAt; uint256 budget; Range range; PendingRange pendingRange; address holder; bool exitRequested; bytes32 boundPosition; bytes32 boundSalt; uint256 accountedVested; int24 maxShiftTicks; uint64 lastRollAt; int56 cumulativeAtLastRoll; }',
+  'struct Job { address issuer; uint8 status; uint32 epochLength; uint32 graceWindow; bytes32 poolId; uint128 floorL; int24 width; uint32 term; uint64 startsAt; uint64 endsAt; int24 tickSpacing; int24 maxShiftTicks; uint64 lastRollAt; int56 cumulativeAtLastRoll; uint256 budget; Range range; PendingRange pendingRange; address holder; bool exitRequested; bytes32 boundPosition; bytes32 boundSalt; uint256 accountedVested; }',
 
   'function postJob(PoolKey key, JobParams params) returns (uint256 jobId)',
   'function cancelPending(uint256 jobId)',
@@ -61,6 +50,7 @@ export const hookAbi = parseAbi([
   'error CallerIsHolder()',
   'error WrongRange()',
   'error TooEarlyToRoll()',
+  'error NoPendingRange()',
 ])
 
 /** `ReferenceVault`: owner-operated passthroughs, plus the plain deposit and withdraw. */

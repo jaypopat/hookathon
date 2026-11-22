@@ -27,6 +27,8 @@ export interface Snapshot {
   /** Positions the client knows about: bound, standby, and the actors' own. */
   positions: readonly Position[]
   credits: ReadonlyMap<Address, bigint>
+  /** Pool tick over time, as [time, tick] samples oldest first. */
+  priceHistory: ReadonlyMap<Hex, readonly (readonly [Seconds, number])[]>
   standby: ReadonlyMap<bigint, readonly StandbyEntry[]>
   rewardToken: { symbol: string; decimals: number }
   actors: readonly Actor[]

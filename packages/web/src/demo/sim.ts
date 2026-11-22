@@ -266,7 +266,7 @@ export class HookSim {
   /** §15.6: at the first checkpoint after a missed deadline, credit the holder up to the deadline and pause. */
   private settleMissed(job: Job) {
     const pending = job.pendingRange
-    if (!pending || this.now <= pending.deadline || this.paused.has(job.id)) return
+    if (!pending || pending.deadline >= job.endsAt || this.now <= pending.deadline || this.paused.has(job.id)) return
     const now = this.now
     this.now = pending.deadline
     this.checkpoint(job)
@@ -306,8 +306,9 @@ export class HookSim {
     const job = this.liveJob(jobId)
     if (job.epochLength === 0 || this.now < job.lastRollAt + job.epochLength) throw new Revert({ name: 'TooEarlyToRoll' })
     this.settleMissed(job)
+    this.checkpoint(job)
     const pool = this.pools.get(job.poolId)!
-    const center = rangeCenter(job.range)
+    const center = rangeCenter(requiredRange(job))
     const mean = meanTick(this.paths.get(job.poolId)!, job.lastRollAt, this.now)
     const shift = Math.max(-job.maxShiftTicks, Math.min(job.maxShiftTicks, mean - center))
     const next = centeredOn(Math.floor(center + shift), job.width, pool.tickSpacing)
@@ -315,6 +316,7 @@ export class HookSim {
     const nextRollAt = this.now + job.epochLength
     if (sameRange(next, job.range)) {
       job.pendingRange = null
+      this.paused.delete(job.id)
       this.emit({ kind: 'rolled', jobId, at: this.now, range: next, deadline: 0, nextRollAt })
       return
     }
@@ -325,14 +327,12 @@ export class HookSim {
   private recenter(owner: Address, jobId: bigint, salt: Hex) {
     const job = this.liveJob(jobId)
     if (owner !== job.holder) throw new Revert({ name: 'NotHolder' })
-    if (!job.pendingRange) throw new Revert({ name: 'WrongRange' })
+    if (!job.pendingRange) throw new Revert({ name: 'NoPendingRange' })
     const range: Range = { lower: job.pendingRange.lower, upper: job.pendingRange.upper }
     const newPosition = this.qualify(job, owner, range, salt)
     this.settleMissed(job)
-    if (this.paused.has(job.id)) {
-      this.checkpoint(job)
-      this.paused.delete(job.id)
-    }
+    this.checkpoint(job)
+    this.paused.delete(job.id)
     const oldPosition = job.boundPosition!
     this.bind(job, owner, newPosition, salt)
     this.release(job, oldPosition)
@@ -350,7 +350,7 @@ export class HookSim {
 
   private takeOver(successor: Address, jobId: bigint, salt: Hex) {
     const job = this.liveJob(jobId)
-    if (!isTakeoverOpen(job, this.now)) throw new Revert({ name: 'NoExitOpen' })
+    if (!isTakeoverOpen(job, this.now) && !this.paused.has(jobId)) throw new Revert({ name: 'NoExitOpen' })
     const from = job.holder!
     if (successor === from) throw new Revert({ name: 'CallerIsHolder' })
     const range = requiredRange(job)
@@ -364,15 +364,18 @@ export class HookSim {
     job.range = { lower: range.lower, upper: range.upper }
     job.pendingRange = null
     job.exitRequested = false
+    this.removeStandby(successor, jobId)
     this.emit({ kind: 'handedOff', jobId, at: this.now, from, to: successor, oldPosition, newPosition })
   }
 
   private registerStandby(vault: Address, jobId: bigint, salt: Hex) {
     const job = this.liveJob(jobId)
-    const liquidity = this.liquidityOf(job.poolId, positionKey(vault, job.range, salt))
-    if (liquidity < job.floorL) throw new Revert({ name: 'PositionTooSmall', liquidity, floorL: job.floorL })
-    const entries = (this.standby.get(jobId) ?? []).filter((e) => e.vault !== vault)
-    this.standby.set(jobId, [...entries, { vault, salt }])
+    if (vault === job.holder) throw new Revert({ name: 'CallerIsHolder' })
+    this.qualify(job, vault, requiredRange(job), salt)
+    const entries = this.standby.get(jobId) ?? []
+    const slot = entries.findIndex((entry) => entry.vault === vault)
+    if (slot === -1) this.standby.set(jobId, [...entries, { vault, salt }])
+    else this.standby.set(jobId, entries.map((entry, index) => index === slot ? { vault, salt } : entry))
     this.emit({ kind: 'standbyRegistered', jobId, at: this.now, vault, salt })
   }
 
@@ -386,7 +389,7 @@ export class HookSim {
   /** Idempotent: does nothing unless a takeover is open. Takes over for the first entry that qualifies. */
   private fillExit(jobId: bigint) {
     const job = this.job(jobId)
-    if (!isTakeoverOpen(job, this.now)) return
+    if (!isLive(job, this.now) || (!isTakeoverOpen(job, this.now) && !this.paused.has(jobId))) return
     const range = requiredRange(job)
     for (const entry of this.standby.get(jobId) ?? []) {
       const key = positionKey(entry.vault, range, entry.salt)
@@ -396,7 +399,6 @@ export class HookSim {
         continue
       }
       this.takeOver(entry.vault, jobId, entry.salt)
-      this.removeStandby(entry.vault, jobId)
       return
     }
   }

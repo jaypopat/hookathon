@@ -41,6 +41,7 @@ const COPY: Describe = {
     title: 'Too early to roll',
     detail: 'The current epoch has not ended. Rolls open at the next epoch boundary.',
   }),
+  NoPendingRange: () => ({ title: 'No pending range', detail: 'The job has no range to recenter into.' }),
   BadParams: () => ({
     title: 'Invalid job parameters',
     detail:

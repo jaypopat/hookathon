@@ -88,6 +88,7 @@ export type HookError =
   | { name: 'CallerIsHolder' }
   | { name: 'WrongRange' }
   | { name: 'TooEarlyToRoll' }
+  | { name: 'NoPendingRange' }
   | { name: 'BadParams' }
   | { name: 'NotOwner' }
   | { name: 'Unknown'; message: string }

@@ -1,7 +1,7 @@
 import type { Action, ActionResult, Actor, Snapshot } from '../client/types'
 import type { Address, Pool, Position, Seconds } from '../domain/types'
-import { HookSim } from './sim'
-import { ACTORS, POOLS, REWARD_TOKEN, SCRIPT, seedPools, type ScriptStep } from './script'
+import { HookSim, tickAt } from './sim'
+import { ACTORS, DEMO_START, POOLS, REWARD_TOKEN, SCRIPT, seedPools, type ScriptStep } from './script'
 
 /** A call made from the UI during a demo, replayed at the demo time it was made. */
 export interface UserStep {
@@ -45,6 +45,17 @@ export function replay(t: Seconds, user: readonly UserStep[] = [], script: reado
 const ACTOR_LIST: Actor[] = Object.values(ACTORS).map((a) => ({ ...a }))
 const LABELS = new Map<Address, string>(ACTOR_LIST.map((a) => [a.address, a.label]))
 
+const HISTORY_STEP = 1800
+const HISTORY_FROM = DEMO_START - 2 * 86400
+
+function history(sim: HookSim, poolId: `0x${string}`): [number, number][] {
+  const path = sim.paths.get(poolId)!
+  const out: [number, number][] = []
+  for (let t = HISTORY_FROM; t < sim.now; t += HISTORY_STEP) out.push([t, tickAt(path, t)])
+  out.push([sim.now, tickAt(path, sim.now)])
+  return out
+}
+
 export function snapshotOf(sim: HookSim): Snapshot {
   const pools = new Map<`0x${string}`, Pool>()
   for (const pool of Object.values(POOLS)) pools.set(pool.id, { ...pool, tick: sim.tick(pool.id) })
@@ -60,6 +71,7 @@ export function snapshotOf(sim: HookSim): Snapshot {
     timeline: [...sim.timeline],
     positions,
     credits: new Map(sim.credits),
+    priceHistory: new Map(Object.values(POOLS).map((p) => [p.id, history(sim, p.id)])),
     standby: new Map([...sim.standby].map(([k, v]) => [k, [...v]])),
     rewardToken: REWARD_TOKEN,
     actors: ACTOR_LIST,
