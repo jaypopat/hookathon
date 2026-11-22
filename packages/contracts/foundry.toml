@@ -10,13 +10,6 @@ bytecode_hash = "none"
 ffi = false
 fs_permissions = [{ access = "read-write", path = ".forge-snapshots/" }]
 
-remappings = [
-  "forge-std/=lib/forge-std/src/",
-  "@uniswap/v4-core/=lib/uniswap-hooks/lib/v4-core/",
-  "@uniswap/v4-periphery/=lib/uniswap-hooks/lib/v4-periphery/",
-  "@openzeppelin/contracts/=lib/uniswap-hooks/lib/openzeppelin-contracts/contracts/",
-  "@openzeppelin/uniswap-hooks/=lib/uniswap-hooks/src/",
-]
 
 [fuzz]
 runs = 256
