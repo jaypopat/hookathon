@@ -50,15 +50,16 @@ contract DeployDepthHandoff is Script {
     }
 
     function deployHook(IPoolManager manager, IERC20 reward) internal returns (DepthHandoffHook hook) {
-        bytes32 initHash = keccak256(abi.encodePacked(type(DepthHandoffHook).creationCode, abi.encode(manager, reward)));
+        bytes memory initCode = abi.encodePacked(type(DepthHandoffHook).creationCode, abi.encode(manager, reward));
+        bytes32 initHash = keccak256(initCode);
         for (uint256 nonce;; ++nonce) {
             bytes32 salt = bytes32(nonce);
             address predicted =
                 address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", CREATE2_DEPLOYER, salt, initHash)))));
             if (uint160(predicted) & Hooks.ALL_HOOK_MASK != FLAGS || predicted.code.length != 0) continue;
-            hook = new DepthHandoffHook{salt: salt}(manager, reward);
-            require(address(hook) == predicted, "Unexpected CREATE2 deployer");
-            return hook;
+            (bool deployed,) = CREATE2_DEPLOYER.call(abi.encodePacked(salt, initCode));
+            require(deployed && predicted.code.length != 0, "CREATE2 hook deployment failed");
+            return DepthHandoffHook(predicted);
         }
     }
 }

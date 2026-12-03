@@ -63,7 +63,17 @@ The Solidity projects pin [OpenZeppelin Uniswap Hooks](https://github.com/OpenZe
 
 **Reactive Network** listens for exit and roll scheduling events from Unichain Sepolia. An `ExitRequested` event asks the destination callback to call `fillExit`. A Lasna cron event checks scheduled deadlines and asks for `roll` when due. The callback authenticates the destination proxy and the injected Reactive contract address. For funding and network semantics, see the [Reactive contracts guide](https://dev.reactive.network/reactive-contracts), [callback guide](https://dev.reactive.network/callback-contracts), and [fee and funding guide](https://dev.reactive.network/economy).
 
-**Verification status.** Anvil verifies the hook lifecycle and the web client. The Reactive suite simulates cron and authenticated delivery locally. A funded public run is still required to record the Unichain Sepolia roll and handoff transaction hashes.
+### Live testnet verification
+
+On December 3, 2026, Lasna scheduled and delivered a roll for job #1, then filled its exit after Vault B registered a qualifying position. Both Unichain transactions went through the Reactive callback proxy.
+
+| Evidence | Explorer |
+| --- | --- |
+| Depth Handoff hook on Unichain Sepolia | [Hook address](https://sepolia.uniscan.xyz/address/0x109b7028f8cB3c754D429a92cBD5C3ec3C920240) |
+| Reactive contract on Lasna | [Reactive address](https://lasna.reactscan.net/address/0x727cA785c7d3617A7EDaB534056A7f2Ba948aBed) |
+| Callback receiver on Unichain Sepolia | [Callback address](https://sepolia.uniscan.xyz/address/0x6B8A30e003E0fB9eaD5Be4D3fAa452F0Ae911fE8) |
+| Cron-triggered roll to ticks −120 through 1080 | [Roll transaction](https://sepolia.uniscan.xyz/tx/0x3be75e3d5297099b7a32a796a983749403c710ecd5b8ae90d6180afcd7f0bcb9) |
+| Exit-triggered handoff from Vault A to Vault B | [Handoff transaction](https://sepolia.uniscan.xyz/tx/0xb90e7463a2d66822cfd32da01c42f86c7ec75bc1be06156b67f54c38f79d2ca9) |
 
 ### Testnet deployment
 
@@ -87,6 +97,8 @@ forge script script/DeployReactive.s.sol:DeployReactive \
 Use `initializePool()` on `DeployDepthHandoff` to initialize a 0.3% pool with tick spacing 60. Set `DEPTH_HOOK`, the two ERC-20 addresses in ascending order as `DEPTH_TOKEN_0` and `DEPTH_TOKEN_1`, and `DEPTH_INITIAL_TICK` if the starting tick should differ from zero. Use `deployVault()` with `DEPTH_HOOK` and `DEPTH_VAULT_OWNER` for each vault, then fund the vault addresses with both pool tokens.
 
 Connect the app using the hook's deployment block. Post and accept a rolling job after linking the callback so Lasna can see `Accepted`. Use a short epoch for the network smoke test. Observe a cron-triggered `Rolled`, prepare a funded standby position in the required range, then submit `requestExit`. Verify that the callback transaction emits `HandedOff` and record both destination transaction hashes.
+
+The [testnet scenario script](packages/contracts/script/TestnetScenario.s.sol) can deploy mock tokens, a pool, and demo vaults with `seed()`. Use `startJob()` after the callback is linked and funded, and `requestHandoff()` after the first Reactive roll.
 
 ## Limits
 
