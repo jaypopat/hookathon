@@ -44,7 +44,7 @@ Pinned dependencies: [OpenZeppelin Uniswap Hooks](https://github.com/OpenZeppeli
 
 ## Run locally
 
-Requires Foundry, Bun, and `jq`.
+Requires Foundry and Bun.
 
 ```sh
 git submodule update --init --recursive
@@ -64,7 +64,7 @@ The script deploys a `PoolManager`, reward token, pool, hook, and three referenc
 
 | Command | Coverage |
 | --- | --- |
-| `bun run test` | ABI check, hook/vault unit, fuzz, invariant, and Reactive tests |
+| `bun run test` | Hook/vault unit, fuzz, invariant, and Reactive tests |
 | `bun run --filter @depth-handoff/web test` | Web domain, pay split, sandbox, and error decoding tests |
 | `bun run --filter @depth-handoff/web lint` | Web linter (`oxlint`) |
 | `bun run build` | Production workspace build |
