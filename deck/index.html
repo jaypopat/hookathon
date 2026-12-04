@@ -48,13 +48,14 @@
   .deck-viewport {
     position: fixed;
     inset: 0;
-    display: grid;
-    place-items: center;
     background: #131311;
+    overflow: hidden;
   }
 
   .deck-stage {
-    position: relative;
+    position: absolute;
+    top: 50%;
+    left: 50%;
     width: 1920px;
     height: 1080px;
     transform-origin: center center;
@@ -705,7 +706,7 @@
     }
     .hud { display: none !important; }
     .deck-viewport { position: static; display: block; background: none; }
-    .deck-stage { width: 1920px; height: auto; transform: none !important; }
+    .deck-stage { position: static; top: auto; left: auto; width: 1920px; height: auto; transform: none !important; }
     .slide {
       position: relative !important;
       inset: auto !important;
@@ -1441,7 +1442,8 @@
 
   function fitStage() {
     if (window.matchMedia('print').matches) { stage.style.transform = 'none'; return; }
-    stage.style.transform = `scale(${Math.min(window.innerWidth / 1920, window.innerHeight / 1080)})`;
+    const s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    stage.style.transform = `translate(-50%, -50%) scale(${s})`;
   }
 
   function showSlide(i) {
