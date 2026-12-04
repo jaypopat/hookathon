@@ -1,6 +1,6 @@
 # Depth Handoff
 
-**Live app:** [depth.jaypopat.me](https://depth.jaypopat.me) · **Pitch deck:** [depth-handoff-deck.pdf](assets/depth-handoff-deck.pdf)
+**Live app:** [depth.jaypopat.me](https://depth.jaypopat.me) · **Demo video:** [Loom](https://www.loom.com/share/9ec20c2f049e49128509b5bc5b57ab89) · **Pitch deck:** [depth-handoff-deck.pdf](assets/depth-handoff-deck.pdf)
 
 Depth Handoff lets token issuers pay for an enforceable liquidity floor in a Uniswap v4 pool without taking custody of anyone's position. A curator vault binds a position it owns directly in `PoolManager`, and the hook vetoes any withdrawal below the floor in `beforeRemoveLiquidity`. Rolling jobs follow the pool's time-weighted tick each epoch, and a vault can exit mid-term once a separately funded successor takes over the obligation in the same transaction.
 
