@@ -24,6 +24,7 @@ export interface RawChainConfig {
 
 /** Unichain Sepolia, SPEC §15.1. */
 export const UNICHAIN_SEPOLIA_POOL_MANAGER = getAddress('0x00b036b58a818b1bc34d502d3fe730db729e62ac')
+const UNICHAIN_SEPOLIA_LOG_LIMIT = 1_000n
 
 export function parseChainConfig(raw: RawChainConfig): { ok: true; config: ChainConfig } | { ok: false; error: string } {
   const rpcUrl = raw.rpcUrl?.trim()
@@ -45,6 +46,7 @@ export function parseChainConfig(raw: RawChainConfig): { ok: true; config: Chain
     if (!hook) return { ok: false, error: 'Set the hook address.' }
     const logChunk = integer(raw.logChunk, 10_000n, 'The log chunk size')
     if (logChunk === 0n) return { ok: false, error: 'The log chunk size must be positive.' }
+    const usesPublicUnichainRpc = new URL(rpcUrl).hostname === 'sepolia.unichain.org'
     return {
       ok: true,
       config: {
@@ -53,7 +55,7 @@ export function parseChainConfig(raw: RawChainConfig): { ok: true; config: Chain
         poolManager: address(raw.poolManager, 'The PoolManager address') ?? UNICHAIN_SEPOLIA_POOL_MANAGER,
         vault: address(raw.vault, 'The vault address'),
         fromBlock: integer(raw.fromBlock, 0n, 'The start block'),
-        logChunk,
+        logChunk: usesPublicUnichainRpc && logChunk > UNICHAIN_SEPOLIA_LOG_LIMIT ? UNICHAIN_SEPOLIA_LOG_LIMIT : logChunk,
       },
     }
   } catch (e) {

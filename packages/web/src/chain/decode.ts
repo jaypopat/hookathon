@@ -2,25 +2,14 @@ import { BaseError, ContractFunctionRevertedError, decodeErrorResult, type Hex }
 import type { HookError } from '../domain/types'
 import { errorAbi } from './abi'
 
-type Decoded = { errorName: string; args?: readonly unknown[] }
-
-/** PoolManager wraps a hook's revert in `WrappedError`. Unwrap to the hook's own error. */
-function unwrap(decoded: Decoded): Decoded {
-  if (decoded.errorName !== 'WrappedError' || !decoded.args) return decoded
-  const reason = decoded.args[2] as Hex
-  try {
-    return unwrap(decodeErrorResult({ abi: errorAbi, data: reason }))
-  } catch {
-    return decoded
-  }
-}
-
-function toHookError({ errorName, args = [] }: Decoded): HookError {
-  switch (errorName) {
+function toHookError(decoded: ReturnType<typeof decodeErrorResult<typeof errorAbi>>): HookError {
+  switch (decoded.errorName) {
+    case 'WrappedError':
+      return decodeRevertData(decoded.args[2])
     case 'BelowFloor':
-      return { name: 'BelowFloor', jobId: args[0] as bigint, currentL: args[1] as bigint, floorL: args[2] as bigint }
+      return { name: 'BelowFloor', jobId: decoded.args[0], currentL: decoded.args[1], floorL: decoded.args[2] }
     case 'PositionTooSmall':
-      return { name: 'PositionTooSmall', liquidity: args[0] as bigint, floorL: args[1] as bigint }
+      return { name: 'PositionTooSmall', liquidity: decoded.args[0], floorL: decoded.args[1] }
     case 'PositionAlreadyBound':
     case 'NotHolder':
     case 'NotIssuer':
@@ -28,20 +17,20 @@ function toHookError({ errorName, args = [] }: Decoded): HookError {
     case 'NotActive':
     case 'NoExitOpen':
     case 'CallerIsHolder':
-    case 'WrongRange':
     case 'TooEarlyToRoll':
+    case 'NoPendingRange':
     case 'BadParams':
     case 'NotOwner':
-      return { name: errorName }
+      return { name: decoded.errorName }
     default:
-      return { name: 'Unknown', message: `The contract reverted with ${errorName}.` }
+      return { name: 'Unknown', message: `The contract reverted with ${decoded.errorName}.` }
   }
 }
 
 /** Revert data from a failed call, decoded against every error the hook, vault and PoolManager define. */
 export function decodeRevertData(data: Hex): HookError {
   try {
-    return toHookError(unwrap(decodeErrorResult({ abi: errorAbi, data })))
+    return toHookError(decodeErrorResult({ abi: errorAbi, data }))
   } catch {
     return { name: 'Unknown', message: `The contract reverted with unrecognized data ${data.slice(0, 10)}.` }
   }
@@ -51,10 +40,7 @@ export function decodeRevertData(data: Hex): HookError {
 export function decodeError(error: unknown): HookError {
   if (error instanceof BaseError) {
     const revert = error.walk((e) => e instanceof ContractFunctionRevertedError)
-    if (revert instanceof ContractFunctionRevertedError) {
-      if (revert.data) return toHookError(unwrap(revert.data))
-      if (revert.raw) return decodeRevertData(revert.raw)
-    }
+    if (revert instanceof ContractFunctionRevertedError && revert.raw) return decodeRevertData(revert.raw)
     return { name: 'Unknown', message: error.shortMessage }
   }
   return { name: 'Unknown', message: error instanceof Error ? error.message : String(error) }

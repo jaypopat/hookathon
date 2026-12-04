@@ -1,0 +1,1468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Depth Handoff — Deck</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bone: #F2F0E9;
+    --surface: #FAF9F5;
+    --tint: #E7E4DA;
+    --ink: #131311;
+    --ink-2: #504E48;
+    --ink-3: #838077;
+
+    --cobalt: #1836D8;
+    --cobalt-soft: rgba(24, 54, 216, 0.075);
+    --vermilion: #C6342A;
+    --vermilion-soft: rgba(198, 52, 42, 0.065);
+
+    --rule: rgba(19, 19, 17, 0.14);
+    --rule-strong: rgba(19, 19, 17, 0.26);
+
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #131311;
+    color: var(--ink);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow: hidden;
+  }
+
+  .deck-viewport {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: #131311;
+  }
+
+  .deck-stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    transform-origin: center center;
+  }
+
+  .slide {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    background: var(--bone);
+    color: var(--ink);
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(6px);
+    transition: opacity 200ms var(--ease-out), transform 240ms var(--ease-out);
+  }
+
+  .slide.active {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+    z-index: 2;
+  }
+
+  .mono {
+    font-family: 'IBM Plex Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  canvas.dither {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+
+  /* Rigid consistent vertical grid across Slides 2–8 so headlines NEVER jump */
+  .pad {
+    width: 100%;
+    height: 100%;
+    padding: 58px 92px 52px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .meta-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--rule);
+    color: var(--ink-2);
+  }
+
+  .h-slide {
+    flex-shrink: 0;
+    margin-top: 30px;
+    font-size: 82px;
+    font-weight: 600;
+    line-height: 1.02;
+    letter-spacing: -0.044em;
+    color: var(--ink);
+  }
+
+  .h-slide .accent {
+    color: var(--cobalt);
+  }
+
+  .slide-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 32px 0 24px;
+  }
+
+  .foot-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 17px;
+    font-weight: 450;
+    letter-spacing: -0.01em;
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+    color: var(--ink-3);
+  }
+
+  .plate {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+  }
+
+  .sub-tag {
+    font-size: 21px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    color: var(--cobalt);
+  }
+
+  /* =========================================================
+     SLIDE 01: COVER (CLEAN FULL-BLEED HALFTONE ART)
+     ========================================================= */
+  .s1-grid {
+    display: grid;
+    grid-template-columns: 1040px 880px;
+    width: 1920px;
+    height: 1080px;
+  }
+
+  .s1-left {
+    padding: 58px 92px 52px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .s1-title {
+    font-size: 160px;
+    font-weight: 600;
+    line-height: 0.9;
+    letter-spacing: -0.052em;
+    color: var(--ink);
+  }
+
+  .s1-title .accent {
+    color: var(--cobalt);
+  }
+
+  .s1-sub {
+    margin-top: 40px;
+    max-width: 720px;
+    font-size: 32px;
+    line-height: 1.36;
+    letter-spacing: -0.022em;
+    color: var(--ink-2);
+  }
+
+  .s1-sub strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .s1-right {
+    border-left: 1px solid var(--rule);
+    overflow: hidden;
+    background: var(--bone);
+  }
+
+  .s1-right canvas {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* =========================================================
+     SLIDE 02: THE PROBLEM
+     ========================================================= */
+  .s2-cols {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 56px;
+  }
+
+  .s2-col {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .s2-plate {
+    flex: 1;
+    min-height: 360px;
+    padding: 24px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .s2-h3 {
+    font-size: 36px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    margin-bottom: 10px;
+  }
+
+  .s2-p {
+    font-size: 24px;
+    line-height: 1.42;
+    color: var(--ink-2);
+  }
+
+  .s2-punch {
+    margin-top: 28px;
+    padding-top: 22px;
+    border-top: 1px solid var(--rule-strong);
+    font-size: 26px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+
+  .s2-punch span {
+    color: var(--cobalt);
+    font-weight: 600;
+  }
+
+  /* =========================================================
+     SLIDE 03: THE SOLUTION (FLAT FLOOR + ISSUER PAY SPLIT)
+     ========================================================= */
+  .s3-plate {
+    flex: 1;
+    padding: 30px 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .s3-caption {
+    margin-top: 24px;
+    font-size: 25px;
+    line-height: 1.4;
+    letter-spacing: -0.018em;
+    color: var(--ink-2);
+  }
+
+  .s3-caption strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* =========================================================
+     SLIDE 04: WHY A UNISWAP V4 HOOK
+     ========================================================= */
+  .s4-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.06fr 0.94fr;
+    gap: 68px;
+    align-items: start;
+  }
+
+  .s4-plate {
+    height: 100%;
+    max-height: 610px;
+    padding: 34px 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .s4-points {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .s4-point {
+    padding: 32px 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  .s4-point:first-child {
+    padding-top: 4px;
+    border-top: none;
+  }
+
+  .s4-point:last-child {
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .s4-point-k {
+    font-size: 29px;
+    font-weight: 600;
+    letter-spacing: -0.026em;
+    color: var(--ink);
+    margin-bottom: 10px;
+  }
+
+  .s4-point-v {
+    font-size: 24px;
+    line-height: 1.42;
+    color: var(--ink-2);
+  }
+
+  .s4-point-v strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* =========================================================
+     SLIDE 05: ROLLING RANGES (MATHEMATICALLY ACCURATE CLAMP)
+     ========================================================= */
+  .s5-plate {
+    flex: 1;
+    padding: 28px 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .s5-trio {
+    margin-top: 26px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 52px;
+  }
+
+  .s5-beat {
+    border-top: 1px solid var(--rule);
+    padding-top: 18px;
+  }
+
+  .s5-beat h3 {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.024em;
+    margin-bottom: 8px;
+  }
+
+  .s5-beat p {
+    font-size: 21.5px;
+    line-height: 1.4;
+    color: var(--ink-2);
+  }
+
+  /* =========================================================
+     SLIDE 06: REACTIVE NETWORK (TIGHTER CARDS, UNIFORM ARROWS)
+     ========================================================= */
+  .s6-pipeline {
+    height: 390px;
+    margin: auto 0;
+    display: grid;
+    grid-template-columns: 1fr 76px 1fr 76px 1fr;
+    align-items: stretch;
+  }
+
+  .s6-step {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 36px 38px 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .s6-step.featured {
+    background: rgba(24, 54, 216, 0.055);
+    border: 2px solid var(--cobalt);
+  }
+
+  .s6-step-title {
+    font-size: 35px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    margin: 8px 0 22px;
+  }
+
+  .s6-step-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 22.5px;
+    line-height: 1.38;
+    color: var(--ink-2);
+  }
+
+  .s6-step-list strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .s6-step-foot {
+    padding-top: 18px;
+    border-top: 1px solid var(--rule);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 16px;
+    color: var(--cobalt);
+    font-weight: 500;
+  }
+
+  .s6-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .s6-summary {
+    font-size: 25px;
+    line-height: 1.4;
+    color: var(--ink-2);
+  }
+
+  .s6-summary strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* =========================================================
+     SLIDE 07: LIVE VERIFICATION (VERIFIED 185 TESTS, CLEAN HASHES)
+     ========================================================= */
+  .s7-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .s7-metric {
+    padding: 26px 44px 28px 0;
+  }
+
+  .s7-metric + .s7-metric {
+    border-left: 1px solid var(--rule);
+    padding-left: 48px;
+  }
+
+  .s7-num {
+    font-size: 92px;
+    font-weight: 600;
+    line-height: 0.95;
+    letter-spacing: -0.05em;
+    color: var(--ink);
+  }
+
+  .s7-lbl {
+    margin-top: 12px;
+    font-size: 21px;
+    line-height: 1.38;
+    color: var(--ink-2);
+  }
+
+  .s7-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 18px;
+  }
+
+  .s7-table tr {
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .s7-table tr:last-child {
+    border-bottom: none;
+  }
+
+  .s7-table td {
+    padding: 20px 0;
+  }
+
+  .s7-table td.k {
+    width: 300px;
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+  }
+
+  .s7-table td.v a {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 19px;
+    color: var(--cobalt);
+    text-decoration: none;
+    border-bottom: 1px solid rgba(24, 54, 216, 0.28);
+    padding-bottom: 2px;
+  }
+
+  .s7-table td.v a:hover {
+    border-bottom-color: var(--cobalt);
+  }
+
+  .s7-table td.net {
+    text-align: right;
+    font-size: 19px;
+    color: var(--ink-2);
+  }
+
+  /* =========================================================
+     SLIDE 08: SCOPE & STRONG CLOSE (ALIGNED HEADLINE)
+     ========================================================= */
+  .s8-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 72px;
+    align-items: start;
+  }
+
+  .s8-col-title {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    margin-bottom: 18px;
+    color: var(--ink);
+  }
+
+  .s8-list {
+    list-style: none;
+  }
+
+  .s8-list li {
+    padding: 22px 0;
+    border-top: 1px solid var(--rule);
+    font-size: 22px;
+    line-height: 1.44;
+    color: var(--ink-2);
+  }
+
+  .s8-list li:last-child {
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .s8-list li strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .s8-right {
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    padding: 44px 48px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 36px;
+  }
+
+  .s8-v2-list {
+    list-style: none;
+    margin-top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 22px;
+    line-height: 1.38;
+    color: var(--ink-2);
+  }
+
+  .s8-v2-list li span {
+    font-family: 'IBM Plex Mono', monospace;
+    color: var(--cobalt);
+    font-weight: 600;
+    margin-right: 12px;
+  }
+
+  .s8-bookend {
+    padding-top: 32px;
+    border-top: 1px solid var(--rule);
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    gap: 28px;
+    align-items: center;
+  }
+
+  .s8-emblem {
+    width: 112px;
+    height: 112px;
+    border: 1px solid var(--rule);
+    overflow: hidden;
+  }
+
+  .s8-emblem canvas {
+    width: 100%;
+    height: 100%;
+  }
+
+  .s8-close-title {
+    font-size: 46px;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1.0;
+  }
+
+  .s8-close-title .accent {
+    color: var(--cobalt);
+  }
+
+  .s8-close-sub {
+    margin-top: 8px;
+    font-size: 18px;
+    color: var(--ink-2);
+  }
+
+  .s8-repo {
+    display: inline-block;
+    margin-top: 12px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--cobalt);
+    text-decoration: none;
+    border-bottom: 1.5px solid rgba(24, 54, 216, 0.35);
+    padding-bottom: 3px;
+  }
+
+  /* Interactive HUD */
+  .hud {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 99;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 14px;
+    background: rgba(19, 19, 17, 0.9);
+    backdrop-filter: blur(12px);
+    color: var(--bone);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 13px;
+  }
+
+  .hud button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--bone);
+    font-family: inherit;
+    font-size: 13px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: transform 140ms var(--ease-out);
+  }
+
+  .hud button:active { transform: scale(0.96); }
+
+  @page {
+    size: 1920px 1080px;
+    margin: 0;
+  }
+
+  @media print {
+    html, body {
+      width: 1920px;
+      height: auto;
+      overflow: visible;
+      background: none;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .hud { display: none !important; }
+    .deck-viewport { position: static; display: block; background: none; }
+    .deck-stage { width: 1920px; height: auto; transform: none !important; }
+    .slide {
+      position: relative !important;
+      inset: auto !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+      transform: none !important;
+      transition: none !important;
+      page-break-after: always;
+      break-after: page;
+    }
+    .slide:last-child { page-break-after: auto; break-after: auto; }
+  }
+</style>
+</head>
+<body>
+  <div class="deck-viewport">
+    <div class="deck-stage" id="deckStage">
+
+      <!-- =====================================================
+           SLIDE 01: COVER
+           ===================================================== -->
+      <section class="slide active" data-slide="1">
+        <div class="s1-grid">
+          <div class="s1-left">
+            <div class="meta-bar">
+              <span>Uniswap Hookathon · UHI11</span>
+              <span>1 / 8</span>
+            </div>
+
+            <div>
+              <h1 class="s1-title">Depth<br/><span class="accent">Handoff</span></h1>
+              <p class="s1-sub">
+                Paid <strong>liquidity floors</strong> on Uniswap v4 — rolling with price, handed off with <strong>zero gap</strong>.
+              </p>
+            </div>
+
+            <div class="foot-bar">
+              <span>Unichain Sepolia · Reactive Lasna</span>
+              <span>github.com/jaypopat/hookathon</span>
+            </div>
+          </div>
+
+          <div class="s1-right">
+            <canvas class="dither" id="art-cover" width="220" height="270"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 02: THE PROBLEM
+           ===================================================== -->
+      <section class="slide" data-slide="2">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>The problem</span>
+            <span>2 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Buying liquidity is <span class="accent">broken</span>.
+          </h2>
+
+          <div class="slide-main">
+            <div class="s2-cols">
+              <!-- LEFT: OFF-CHAIN RETAINERS -->
+              <div class="s2-col">
+                <div class="plate s2-plate">
+                  <svg viewBox="0 0 760 320" width="100%" height="100%" fill="none">
+                    <defs>
+                      <pattern id="stippleA" width="6" height="6" patternUnits="userSpaceOnUse">
+                        <rect x="0" y="0" width="2" height="2" fill="rgba(19,19,17,0.12)"/>
+                        <rect x="3" y="3" width="2" height="2" fill="rgba(19,19,17,0.12)"/>
+                      </pattern>
+                    </defs>
+                    <line x1="68" y1="260" x2="726" y2="260" stroke="rgba(19,19,17,0.22)" stroke-width="1.5"/>
+                    <line x1="68" y1="44" x2="68" y2="260" stroke="rgba(19,19,17,0.22)" stroke-width="1.5"/>
+
+                    <text x="54" y="84" text-anchor="end" fill="#838077" font-family="Inter" font-size="16" font-weight="500">100%</text>
+                    <text x="54" y="264" text-anchor="end" fill="#838077" font-family="Inter" font-size="16" font-weight="500">0%</text>
+
+                    <path d="M 68 78 L 380 78 L 404 240 L 724 240 L 724 260 L 68 260 Z" fill="url(#stippleA)"/>
+                    <path d="M 68 78 L 380 78 L 404 240 L 724 240" stroke="#131311" stroke-width="3.5" stroke-linejoin="round"/>
+
+                    <line x1="392" y1="32" x2="392" y2="260" stroke="#C6342A" stroke-width="2" stroke-dasharray="6 5"/>
+                    <circle cx="392" cy="159" r="6.5" fill="#C6342A"/>
+                    <text x="410" y="54" fill="#C6342A" font-family="Inter" font-size="17" font-weight="600">Volatility spike — depth pulled</text>
+
+                    <!-- Neutral dark slate (NOT brand blue) for retainer line -->
+                    <line x1="68" y1="126" x2="724" y2="126" stroke="#6B6860" stroke-width="2" stroke-dasharray="5 6"/>
+                    <text x="724" y="114" text-anchor="end" fill="#504E48" font-family="Inter" font-size="16" font-weight="500">Monthly retainer still paid</text>
+
+                    <text x="68" y="292" fill="#838077" font-family="Inter" font-size="15">Month 1</text>
+                    <text x="724" y="292" text-anchor="end" fill="#838077" font-family="Inter" font-size="15">Month 3</text>
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="s2-h3">Off-chain retainers</h3>
+                  <p class="s2-p">Paid every month. Nothing on-chain stops liquidity from vanishing in volatility.</p>
+                </div>
+              </div>
+
+              <!-- RIGHT: LIQUIDITY LOCKERS -->
+              <div class="s2-col">
+                <div class="plate s2-plate">
+                  <svg viewBox="0 0 760 320" width="100%" height="100%" fill="none">
+                    <defs>
+                      <pattern id="stippleB" width="6" height="6" patternUnits="userSpaceOnUse">
+                        <rect x="0" y="0" width="2" height="2" fill="rgba(19,19,17,0.14)"/>
+                        <rect x="3" y="3" width="2" height="2" fill="rgba(19,19,17,0.14)"/>
+                      </pattern>
+                    </defs>
+                    <rect x="52" y="168" width="668" height="86" fill="url(#stippleB)" stroke="rgba(19,19,17,0.34)" stroke-width="1.5"/>
+                    <text x="702" y="217" text-anchor="end" fill="#131311" font-family="Inter" font-size="17" font-weight="500">Locked band [−120, +120]</text>
+
+                    <path d="M 60 222 C 154 220, 218 198, 286 164 C 362 126, 468 92, 712 58"
+                          stroke="#C6342A" stroke-width="3.5" stroke-linecap="round"/>
+                    <circle cx="712" cy="58" r="6.5" fill="#C6342A"/>
+                    <text x="712" y="38" text-anchor="end" fill="#C6342A" font-family="Inter" font-size="17" font-weight="600">Price drifts out of range</text>
+
+                    <line x1="538" y1="86" x2="538" y2="162" stroke="rgba(198,52,42,0.55)" stroke-width="2" stroke-dasharray="5 5"/>
+                    <text x="556" y="130" fill="#504E48" font-family="Inter" font-size="16" font-weight="500">0 active depth</text>
+
+                    <text x="52" y="290" fill="#838077" font-family="Inter" font-size="15">Day 0</text>
+                    <text x="720" y="290" text-anchor="end" fill="#838077" font-family="Inter" font-size="15">Term expiry</text>
+                  </svg>
+                </div>
+                <div>
+                  <h3 class="s2-h3">Liquidity lockers</h3>
+                  <p class="s2-p">Capital locked until expiry. Fixed tick bands go useless once price moves.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="s2-punch">
+              Missing primitive: <span>paid liquidity floors</span> that roll with price and let vaults exit early via handoff.
+            </div>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 03: THE SOLUTION — FLAT FLOOR + ISSUER PAY SPLIT
+           ===================================================== -->
+      <section class="slide" data-slide="3">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>The solution</span>
+            <span>3 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Vault A leaves. <span class="accent">Vault B</span> holds the floor.
+          </h2>
+
+          <div class="slide-main">
+            <div class="plate s3-plate">
+              <svg viewBox="0 0 1640 520" width="100%" height="100%" fill="none">
+                <defs>
+                  <pattern id="floorGray" width="6" height="6" patternUnits="userSpaceOnUse">
+                    <rect x="0" y="0" width="2" height="2" fill="rgba(19,19,17,0.13)"/>
+                    <rect x="3" y="3" width="2" height="2" fill="rgba(19,19,17,0.13)"/>
+                  </pattern>
+                  <pattern id="floorBlue" width="6" height="6" patternUnits="userSpaceOnUse">
+                    <rect x="0" y="0" width="2.4" height="2.4" fill="rgba(24,54,216,0.26)"/>
+                    <rect x="3" y="3" width="2.4" height="2.4" fill="rgba(24,54,216,0.18)"/>
+                  </pattern>
+                </defs>
+
+                <!-- TOP ROW: ISSUER ESCROW -> EXACT PAY SPLIT -->
+                <rect x="20" y="10" width="380" height="66" fill="#FFFFFF" stroke="rgba(19,19,17,0.28)" stroke-width="1.5"/>
+                <text x="42" y="38" fill="#131311" font-family="Inter" font-size="19" font-weight="600">Issuer escrows 9,000 RWD</text>
+                <text x="42" y="62" fill="#504E48" font-family="Inter" font-size="16">Fixed term · exact ERC-20 budget</text>
+
+                <!-- Escrow split lines to Vault A (3,000) & Vault B (6,000) -->
+                <path d="M 400 43 L 610 43" stroke="rgba(19,19,17,0.3)" stroke-width="2"/>
+                <text x="420" y="32" fill="#504E48" font-family="Inter" font-size="16" font-weight="500">Vesting split on handoff</text>
+
+                <rect x="610" y="10" width="330" height="66" fill="#F2F0E9" stroke="rgba(19,19,17,0.22)" stroke-width="1.5"/>
+                <text x="634" y="38" fill="#504E48" font-family="Inter" font-size="18" font-weight="600">Vault A earns 3,000 RWD</text>
+                <text x="634" y="62" fill="#838077" font-family="Inter" font-size="15.5">Days 0–3 · checkpointed on exit</text>
+
+                <rect x="960" y="10" width="660" height="66" fill="rgba(24,54,216,0.07)" stroke="#1836D8" stroke-width="1.5"/>
+                <text x="984" y="38" fill="#1836D8" font-family="Inter" font-size="18" font-weight="600">Vault B earns 6,000 RWD</text>
+                <text x="984" y="62" fill="#131311" font-family="Inter" font-size="15.5">Days 3–9 · streams remaining budget until expiry</text>
+
+                <!-- MIDDLE: UNAMBIGUOUS FLAT LIQUIDITY FLOOR BAR (NO WAVY PRICE LINE) -->
+                <text x="20" y="128" fill="#131311" font-family="Inter" font-size="19" font-weight="600">Bound pool liquidity</text>
+                <text x="1620" y="128" text-anchor="end" fill="#1836D8" font-family="Inter" font-size="19" font-weight="600">
+                  <tspan font-family="IBM Plex Mono" font-size="18">floorL</tspan> = 100 L · 0-block gap
+                </text>
+
+                <!-- Flat continuous depth mass above the floor rail -->
+                <rect x="20" y="148" width="800" height="92" fill="url(#floorGray)" stroke="rgba(19,19,17,0.24)" stroke-width="1.5"/>
+                <rect x="820" y="148" width="800" height="92" fill="url(#floorBlue)" stroke="#1836D8" stroke-width="2"/>
+
+                <!-- Flat solid unbroken floor datum -->
+                <line x1="20" y1="240" x2="1620" y2="240" stroke="#131311" stroke-width="4"/>
+                <text x="42" y="201" fill="#504E48" font-family="Inter" font-size="18" font-weight="500">100 L held by Vault A</text>
+                <text x="844" y="201" fill="#1836D8" font-family="Inter" font-size="18" font-weight="600">100 L held by Vault B</text>
+
+                <!-- Vertical seam at handoff -->
+                <line x1="820" y1="138" x2="820" y2="250" stroke="#131311" stroke-width="2.5"/>
+
+                <!-- Left dashed release tether -> Vault A -->
+                <line x1="330" y1="242" x2="330" y2="336" stroke="rgba(19,19,17,0.32)" stroke-width="2" stroke-dasharray="6 5"/>
+
+                <!-- Right solid flush engagement line -> Vault B -->
+                <line x1="1290" y1="242" x2="1290" y2="294" stroke="#1836D8" stroke-width="3.5"/>
+                <circle cx="1290" cy="240" r="6" fill="#1836D8"/>
+
+                <!-- VAULT A (Detached & unlocked) -->
+                <g transform="translate(20, 336)">
+                  <rect x="0" y="0" width="620" height="164" fill="#F2F0E9" stroke="rgba(19,19,17,0.3)" stroke-width="1.5" stroke-dasharray="7 5"/>
+                  <text x="34" y="58" fill="#504E48" font-family="Inter" font-size="34" font-weight="600" letter-spacing="-0.025em">Vault A</text>
+                  <text x="586" y="54" text-anchor="end" fill="#838077" font-family="Inter" font-size="17" font-weight="600">Unlocked · 0 L</text>
+                  <line x1="34" y1="84" x2="586" y2="84" stroke="rgba(19,19,17,0.14)"/>
+                  <text x="34" y="126" fill="#504E48" font-family="Inter" font-size="21">Claims 3,000 RWD · own tokens freed</text>
+                </g>
+
+                <!-- Baton-pass arc -->
+                <path d="M 664 418 C 744 418, 804 374, 948 374" stroke="#131311" stroke-width="3" stroke-linecap="round"/>
+                <path d="M 932 362 L 950 374 L 932 386" stroke="#131311" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                <text x="812" y="458" text-anchor="middle" fill="#131311" font-family="IBM Plex Mono" font-size="17" font-weight="600">fillExit() / takeOver()</text>
+                <text x="812" y="484" text-anchor="middle" fill="#838077" font-family="Inter" font-size="16">Single transaction</text>
+
+                <!-- VAULT B (Bound flush) -->
+                <g transform="translate(976, 294)">
+                  <rect x="0" y="0" width="644" height="164" fill="#FFFFFF" stroke="#1836D8" stroke-width="2.5"/>
+                  <text x="34" y="58" fill="#131311" font-family="Inter" font-size="34" font-weight="600" letter-spacing="-0.025em">Vault B</text>
+                  <text x="610" y="54" text-anchor="end" fill="#1836D8" font-family="Inter" font-size="17" font-weight="600">Bound · 100 L</text>
+                  <line x1="34" y1="84" x2="610" y2="84" stroke="rgba(24,54,216,0.18)"/>
+                  <text x="34" y="126" fill="#504E48" font-family="Inter" font-size="21">Binds own position · earns 6,000 RWD</text>
+                </g>
+              </svg>
+            </div>
+
+            <p class="s3-caption">
+              <strong>Novation, not an NFT sale:</strong> Vault A unlocks its own tokens in the same transaction Vault B binds qualifying depth.
+            </p>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 04: WHY A UNISWAP V4 HOOK
+           ===================================================== -->
+      <section class="slide" data-slide="4">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>Why a Uniswap v4 hook</span>
+            <span>4 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Enforced at the pool, <span class="accent">never in custody</span>.
+          </h2>
+
+          <div class="slide-main">
+            <div class="s4-body">
+              <div class="plate s4-plate">
+                <svg viewBox="0 0 820 530" width="100%" height="100%" fill="none">
+                  <!-- Step 1 -->
+                  <rect x="16" y="14" width="788" height="92" fill="#FFFFFF" stroke="rgba(19,19,17,0.3)" stroke-width="1.5"/>
+                  <text x="42" y="54" fill="#131311" font-family="IBM Plex Mono" font-size="21" font-weight="600">ReferenceVault.withdraw(…)</text>
+                  <text x="42" y="84" fill="#504E48" font-family="Inter" font-size="19">Plain vault · zero job logic</text>
+
+                  <line x1="410" y1="106" x2="410" y2="152" stroke="#131311" stroke-width="2.5"/>
+                  <path d="M401 140 L410 154 L419 140" stroke="#131311" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+                  <!-- Step 2 -->
+                  <rect x="16" y="158" width="788" height="82" fill="#F2F0E9" stroke="rgba(19,19,17,0.3)" stroke-width="1.5"/>
+                  <text x="42" y="196" fill="#131311" font-family="IBM Plex Mono" font-size="21" font-weight="600">PoolManager.modifyLiquidity()</text>
+                  <text x="42" y="224" fill="#504E48" font-family="Inter" font-size="19">Calls hook before removing liquidity</text>
+
+                  <line x1="410" y1="240" x2="410" y2="286" stroke="#1836D8" stroke-width="2.5"/>
+                  <path d="M401 274 L410 288 L419 274" stroke="#1836D8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+                  <!-- Step 3 -->
+                  <rect x="16" y="292" width="788" height="80" fill="rgba(24,54,216,0.08)" stroke="#1836D8" stroke-width="2"/>
+                  <text x="42" y="330" fill="#1836D8" font-family="IBM Plex Mono" font-size="21" font-weight="600">beforeRemoveLiquidity()</text>
+                  <text x="42" y="357" fill="#131311" font-family="Inter" font-size="19">Requires remaining liquidity ≥ <tspan font-family="IBM Plex Mono" font-size="18">floorL</tspan></text>
+
+                  <line x1="210" y1="372" x2="210" y2="418" stroke="#1836D8" stroke-width="2.5"/>
+                  <path d="M201 406 L210 420 L219 406" stroke="#1836D8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+                  <line x1="610" y1="372" x2="610" y2="418" stroke="#C6342A" stroke-width="2.5"/>
+                  <path d="M601 406 L610 420 L619 406" stroke="#C6342A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+                  <!-- Outcomes -->
+                  <rect x="16" y="424" width="380" height="94" fill="#FFFFFF" stroke="#1836D8" stroke-width="2"/>
+                  <text x="40" y="460" fill="#1836D8" font-family="Inter" font-size="20" font-weight="600">Pass</text>
+                  <text x="40" y="492" fill="#131311" font-family="Inter" font-size="19">Fee claims &amp; excess liquidity</text>
+
+                  <rect x="424" y="424" width="380" height="94" fill="rgba(198,52,42,0.06)" stroke="#C6342A" stroke-width="2"/>
+                  <text x="448" y="460" fill="#C6342A" font-family="Inter" font-size="20" font-weight="600">Revert <tspan font-family="IBM Plex Mono" font-size="18">BelowFloor()</tspan></text>
+                  <text x="448" y="492" fill="#131311" font-family="Inter" font-size="19">Drops bound liquidity below <tspan font-family="IBM Plex Mono" font-size="18">floorL</tspan></text>
+                </svg>
+              </div>
+
+              <div class="s4-points">
+                <div class="s4-point">
+                  <div class="s4-point-k">Non-custodial</div>
+                  <p class="s4-point-v">Vaults own positions directly in <strong>PoolManager</strong>. The hook never holds LP tokens.</p>
+                </div>
+                <div class="s4-point">
+                  <div class="s4-point-k">Pool-level veto</div>
+                  <p class="s4-point-v">Only <span class="mono" style="font-size:21px;color:var(--ink);">beforeRemoveLiquidity</span> blocks early exits — swap fees stay freely claimable.</p>
+                </div>
+                <div class="s4-point">
+                  <div class="s4-point-k">Flash-safe TWAP</div>
+                  <p class="s4-point-v"><span class="mono" style="font-size:21px;color:var(--ink);">afterSwap</span> tracks a 1-slot mean tick so range rolls resist flash swaps.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 05: ROLLING RANGES (CLAMPED BAND STOPS SHORT OF SPOT!)
+           ===================================================== -->
+      <section class="slide" data-slide="5">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>Rolling ranges</span>
+            <span>5 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Ranges <span class="accent">follow the market</span>.
+          </h2>
+
+          <div class="slide-main">
+            <div class="plate s5-plate">
+              <svg viewBox="0 0 1620 420" width="100%" height="100%" fill="none">
+                <defs>
+                  <pattern id="rStipple1" width="6" height="6" patternUnits="userSpaceOnUse">
+                    <rect x="0" y="0" width="2" height="2" fill="rgba(19,19,17,0.13)"/>
+                    <rect x="3" y="3" width="2" height="2" fill="rgba(19,19,17,0.13)"/>
+                  </pattern>
+                  <pattern id="rStipple2" width="6" height="6" patternUnits="userSpaceOnUse">
+                    <rect x="0" y="0" width="2.4" height="2.4" fill="rgba(24,54,216,0.22)"/>
+                    <rect x="3" y="3" width="2.4" height="2.4" fill="rgba(24,54,216,0.14)"/>
+                  </pattern>
+                </defs>
+
+                <!-- Horizontal grid: +360 (y=58), +300 (y=102), +120 (y=232), -120 (y=362) -->
+                <line x1="92" y1="58"  x2="1584" y2="58"  stroke="rgba(19,19,17,0.08)"/>
+                <line x1="92" y1="102" x2="1584" y2="102" stroke="rgba(19,19,17,0.08)"/>
+                <line x1="92" y1="232" x2="1584" y2="232" stroke="rgba(19,19,17,0.08)"/>
+                <line x1="92" y1="362" x2="1584" y2="362" stroke="rgba(19,19,17,0.24)" stroke-width="1.5"/>
+
+                <text x="74" y="64"  text-anchor="end" fill="#838077" font-family="Inter" font-size="16">+360</text>
+                <text x="74" y="108" text-anchor="end" fill="#838077" font-family="Inter" font-size="16">+300</text>
+                <text x="74" y="238" text-anchor="end" fill="#838077" font-family="Inter" font-size="16">+120</text>
+                <text x="74" y="368" text-anchor="end" fill="#838077" font-family="Inter" font-size="16">−120</text>
+
+                <!-- Epoch 1 band: [-120, +120] -> y=232..362 -->
+                <rect x="92" y="232" width="680" height="130" fill="url(#rStipple1)" stroke="rgba(19,19,17,0.32)" stroke-width="1.5"/>
+                <text x="118" y="338" fill="#504E48" font-family="Inter" font-size="18" font-weight="600">Epoch 1 [−120, +120]</text>
+
+                <!-- Grace window overlap: old floor stays enforced during recenter -->
+                <rect x="772" y="232" width="212" height="130" fill="rgba(19,19,17,0.045)" stroke="rgba(19,19,17,0.28)" stroke-width="1.5" stroke-dasharray="6 5"/>
+                <text x="878" y="394" text-anchor="middle" fill="#131311" font-family="Inter" font-size="17" font-weight="600">Grace window</text>
+
+                <!-- Epoch 2 rolled band: [+60, +300] -> y=102..275 (CENTER +180, STOPPING SHORT OF +360 SPOT!) -->
+                <rect x="772" y="102" width="812" height="173" fill="url(#rStipple2)" stroke="#1836D8" stroke-width="2"/>
+                <text x="1558" y="252" text-anchor="end" fill="#1836D8" font-family="Inter" font-size="18" font-weight="600">
+                  Epoch 2 [+60, +300] · clamped by <tspan font-family="IBM Plex Mono" font-size="17">maxShiftTicks</tspan>
+                </text>
+
+                <!-- Vertical roll marker -->
+                <line x1="772" y1="36" x2="772" y2="362" stroke="#1836D8" stroke-width="2" stroke-dasharray="6 5"/>
+                <text x="772" y="24" text-anchor="middle" fill="#1836D8" font-family="Inter" font-size="18" font-weight="600">
+                  <tspan font-family="IBM Plex Mono" font-size="17">roll()</tspan> at epoch boundary
+                </text>
+
+                <!-- Vertical recenter marker -->
+                <line x1="984" y1="102" x2="984" y2="362" stroke="rgba(19,19,17,0.36)" stroke-width="1.5" stroke-dasharray="4 5"/>
+
+                <!-- Spot price rallies cleanly ABOVE +300 (to ~+350, y=64) at roll, proving the band is genuinely clamped below spot! -->
+                <path d="M 104 316 C 270 302, 410 242, 540 162 C 638 102, 712 72, 772 68 C 864 62, 924 114, 984 146 C 1140 182, 1340 154, 1570 144"
+                      stroke="#131311" stroke-width="4" stroke-linecap="round"/>
+
+                <!-- Annotated dots -->
+                <circle cx="772" cy="68" r="8" fill="#FAF9F5" stroke="#1836D8" stroke-width="3"/>
+                <text x="790" y="64" fill="#131311" font-family="Inter" font-size="17" font-weight="600">Spot rallied to +350 (band stops short at +300)</text>
+
+                <circle cx="984" cy="146" r="7.5" fill="#131311"/>
+                <text x="1002" y="142" fill="#131311" font-family="IBM Plex Mono" font-size="16" font-weight="600">recenter()</text>
+              </svg>
+            </div>
+
+            <div class="s5-trio">
+              <div class="s5-beat">
+                <h3>Flash-safe clamp</h3>
+                <p>Moves toward TWAP, capped by <span class="mono" style="font-size:19px;">maxShiftTicks</span>.</p>
+              </div>
+              <div class="s5-beat">
+                <h3>Zero-gap grace window</h3>
+                <p>Old floor stays locked until <span class="mono" style="font-size:19px;">recenter()</span> succeeds.</p>
+              </div>
+              <div class="s5-beat">
+                <h3>Missed roll penalty</h3>
+                <p>Pay pauses, returns to issuer, and <span class="mono" style="font-size:19px;">takeOver()</span> opens.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 06: REACTIVE NETWORK (TIGHT CARDS, UNIFORM ARROWS)
+           ===================================================== -->
+      <section class="slide" data-slide="6">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>Partner integration · Reactive Network</span>
+            <span>6 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Automated end-to-end by <span class="accent">Reactive</span>.
+          </h2>
+
+          <div class="slide-main">
+            <div class="s6-pipeline">
+              <!-- Step 1 -->
+              <div class="s6-step">
+                <div>
+                  <div class="sub-tag">Unichain Sepolia</div>
+                  <h3 class="s6-step-title">Hook emits events</h3>
+                  <ul class="s6-step-list">
+                    <li><strong>Accepted</strong> → schedules first roll</li>
+                    <li><strong>Rolled</strong> → advances next epoch</li>
+                    <li><strong>ExitRequested</strong> → fills from standby</li>
+                  </ul>
+                </div>
+                <div class="s6-step-foot">DepthHandoffHook.sol</div>
+              </div>
+
+              <!-- Arrow 1 (uniform Cobalt) -->
+              <div class="s6-arrow">
+                <svg width="46" height="28" viewBox="0 0 46 28" fill="none">
+                  <line x1="2" y1="14" x2="38" y2="14" stroke="#1836D8" stroke-width="3"/>
+                  <path d="M29 4 L41 14 L29 24" stroke="#1836D8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+
+              <!-- Step 2 -->
+              <div class="s6-step featured">
+                <div>
+                  <div class="sub-tag">Reactive Lasna</div>
+                  <h3 class="s6-step-title">Reactive brain</h3>
+                  <ul class="s6-step-list">
+                    <li>Tracks roll deadlines from hook logs</li>
+                    <li>Triggers due rolls on <strong>Cron100</strong></li>
+                    <li>Paginates jobs so cron gas stays bounded</li>
+                  </ul>
+                </div>
+                <div class="s6-step-foot">DepthHandoffReactive.sol</div>
+              </div>
+
+              <!-- Arrow 2 (uniform Cobalt) -->
+              <div class="s6-arrow">
+                <svg width="46" height="28" viewBox="0 0 46 28" fill="none">
+                  <line x1="2" y1="14" x2="38" y2="14" stroke="#1836D8" stroke-width="3"/>
+                  <path d="M29 4 L41 14 L29 24" stroke="#1836D8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+
+              <!-- Step 3 -->
+              <div class="s6-step">
+                <div>
+                  <div class="sub-tag">Unichain Sepolia</div>
+                  <h3 class="s6-step-title">Verified callback</h3>
+                  <ul class="s6-step-list">
+                    <li>Authenticates proxy + Lasna sender</li>
+                    <li>Calls <span class="mono" style="font-size:20px;">roll(jobId)</span> when due</li>
+                    <li>Calls <span class="mono" style="font-size:20px;">fillExit(jobId)</span> on exit</li>
+                  </ul>
+                </div>
+                <div class="s6-step-foot">DepthHandoffCallback.sol</div>
+              </div>
+            </div>
+
+            <p class="s6-summary">
+              <strong>Zero off-chain keepers:</strong> Lasna cron rolls each epoch, and exits fill automatically from standby.
+            </p>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 07: LIVE VERIFICATION (VERIFIED 185 TESTS, CLEAN HASHES)
+           ===================================================== -->
+      <section class="slide" data-slide="7">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>Live verification · Dec 3, 2026</span>
+            <span>7 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Verified <span class="accent">live on testnet</span>.
+          </h2>
+
+          <div class="slide-main">
+            <div class="s7-metrics">
+              <div class="s7-metric">
+                <div class="s7-num">185</div>
+                <div class="s7-lbl">Passing tests (124 contracts · 33 Reactive · 28 web)</div>
+              </div>
+              <div class="s7-metric">
+                <div class="s7-num">2 / 2</div>
+                <div class="s7-lbl">Live Reactive callbacks delivered (roll + handoff)</div>
+              </div>
+              <div class="s7-metric">
+                <div class="s7-num">0</div>
+                <div class="s7-lbl">Blocks uncovered across live Vault A → Vault B handoff</div>
+              </div>
+            </div>
+
+            <table class="s7-table">
+              <tr>
+                <td class="k">Hook contract</td>
+                <td class="v"><a href="https://sepolia.uniscan.xyz/address/0x109b7028f8cB3c754D429a92cBD5C3ec3C920240" target="_blank" rel="noreferrer">0x109b7028…C920240</a></td>
+                <td class="net">Unichain Sepolia</td>
+              </tr>
+              <tr>
+                <td class="k">Reactive contract</td>
+                <td class="v"><a href="https://lasna.reactscan.net/address/0x727cA785c7d3617A7EDaB534056A7f2Ba948aBed" target="_blank" rel="noreferrer">0x727cA785…a948aBed</a></td>
+                <td class="net">Reactive Lasna</td>
+              </tr>
+              <tr>
+                <td class="k">Callback receiver</td>
+                <td class="v"><a href="https://sepolia.uniscan.xyz/address/0x6B8A30e003E0fB9eaD5Be4D3fAa452F0Ae911fE8" target="_blank" rel="noreferrer">0x6B8A30e0…Ae911fE8</a></td>
+                <td class="net">Unichain Sepolia</td>
+              </tr>
+              <tr>
+                <td class="k">Cron-triggered roll</td>
+                <td class="v"><a href="https://sepolia.uniscan.xyz/tx/0x3be75e3d5297099b7a32a796a983749403c710ecd5b8ae90d6180afcd7f0bcb9" target="_blank" rel="noreferrer">0x3be75e3d…7f0bcb9</a></td>
+                <td class="net">Ticks −120 to +1080</td>
+              </tr>
+              <tr>
+                <td class="k">Exit-triggered handoff</td>
+                <td class="v"><a href="https://sepolia.uniscan.xyz/tx/0xb90e7463a2d66822cfd32da01c42f86c7ec75bc1be06156b67f54c38f79d2ca9" target="_blank" rel="noreferrer">0xb90e7463…f79d2ca9</a></td>
+                <td class="net">Vault A → Vault B</td>
+              </tr>
+            </table>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           SLIDE 08: SCOPE & STRONG CLOSE (ALIGNED HEADLINE)
+           ===================================================== -->
+      <section class="slide" data-slide="8">
+        <div class="pad">
+          <div class="meta-bar">
+            <span>Scope &amp; next steps</span>
+            <span>8 / 8</span>
+          </div>
+
+          <h2 class="h-slide">
+            Built for v4. <span class="accent">Ready to extend</span>.
+          </h2>
+
+          <div class="slide-main">
+            <div class="s8-body">
+              <div>
+                <h3 class="s8-col-title">Current v1 scope</h3>
+                <ul class="s8-list">
+                  <li>
+                    <strong>Between-roll price drift:</strong> TWAP and <span class="mono" style="font-size:20px;">maxShiftTicks</span> bound shift speed to resist manipulation.
+                  </li>
+                  <li>
+                    <strong>Standard ERC-20 rewards:</strong> Fee-on-transfer tokens revert at posting; rebasing tokens are unsupported.
+                  </li>
+                  <li>
+                    <strong>FIFO standby queue:</strong> Long queues increase callback gas; eligible vaults can always call <span class="mono" style="font-size:20px;">takeOver()</span> directly.
+                  </li>
+                  <li>
+                    <strong>Reference curator vault:</strong> Ships with a clean direct-<span class="mono" style="font-size:20px;">PoolManager</span> vault; production adapters come next.
+                  </li>
+                </ul>
+              </div>
+
+              <div class="s8-right">
+                <div>
+                  <h3 class="s8-col-title">Next in v2</h3>
+                  <ul class="s8-v2-list">
+                    <li><span>→</span>Secondary handoff pricing &amp; novation fees</li>
+                    <li><span>→</span>Auctioned floor budgets for issuers</li>
+                    <li><span>→</span>Production curator vault adapters</li>
+                  </ul>
+                </div>
+
+                <div class="s8-bookend">
+                  <div class="s8-emblem">
+                    <canvas class="dither" id="art-emblem" width="48" height="48"></canvas>
+                  </div>
+                  <div>
+                    <div class="s8-close-title">Depth <span class="accent">Handoff</span></div>
+                    <div class="s8-close-sub">Paid, rolling liquidity floors on Uniswap v4.</div>
+                    <a class="s8-repo" href="https://github.com/jaypopat/hookathon" target="_blank" rel="noreferrer">github.com/jaypopat/hookathon</a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="foot-bar">
+            <span>Depth Handoff</span>
+            <span>github.com/jaypopat/hookathon</span>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <nav class="hud" aria-label="Slide controls">
+    <button id="prevBtn" type="button">←</button>
+    <span id="counter">1 / 8</span>
+    <button id="nextBtn" type="button">→</button>
+    <button id="printBtn" type="button">PDF</button>
+  </nav>
+
+<script>
+  const B8 = [
+    [ 0, 48, 12, 60,  3, 51, 15, 63],
+    [32, 16, 44, 28, 35, 19, 47, 31],
+    [ 8, 56,  4, 52, 11, 59,  7, 55],
+    [40, 24, 36, 20, 43, 27, 39, 23],
+    [ 2, 50, 14, 62,  1, 49, 13, 61],
+    [34, 18, 46, 30, 33, 17, 45, 29],
+    [10, 58,  6, 54,  9, 57,  5, 53],
+    [42, 26, 38, 22, 41, 25, 37, 21]
+  ];
+
+  function paintDither(id, sampler, cBg, cMid, cHi) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const ctx = el.getContext('2d');
+    const w = el.width, h = el.height;
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = (B8[y & 7][x & 7] + 0.5) / 64;
+        const s = sampler(x / w, y / h);
+        const on = s.v > t;
+        const col = on ? ((s.hi > t) ? cHi : cMid) : cBg;
+        const i = (y * w + x) * 4;
+        d[i] = col[0]; d[i+1] = col[1]; d[i+2] = col[2]; d[i+3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  paintDither('art-cover', (x, y) => {
+    const seamX = 0.48;
+    const stepBase = x < seamX ? 0.56 : 0.36;
+    const ridge = Math.sin(x * 7.5) * 0.045 + Math.cos(x * 13.0 + y * 2.2) * 0.018;
+    const surfaceY = stepBase + ridge;
+    const floorY = 0.80;
+
+    const cx = 0.54, cy = 0.32, r = 0.27;
+    const dx = (x - cx) * 1.0, dy = (y - cy) * 1.2;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < r * r) {
+      const nz = Math.sqrt(r * r - d2) / r;
+      const nx = dx / r, ny = dy / r;
+      const light = Math.max(0, nx * -0.45 + ny * -0.55 + nz * 0.72);
+      return { v: 0.14 + (1 - light) * 0.86, hi: x >= seamX ? 0.85 : 0.22 };
+    }
+    if (Math.abs(x - seamX) < 0.006 && y > 0.12 && y < floorY + 0.02) return { v: 0.98, hi: 0.95 };
+    if (Math.abs(y - floorY) < 0.012) return { v: 0.98, hi: x >= seamX ? 0.95 : 0.05 };
+    if (y >= surfaceY && y < floorY) {
+      const norm = (y - surfaceY) / Math.max(0.05, floorY - surfaceY);
+      const folds = 0.5 + 0.5 * Math.sin(norm * Math.PI * 5 + x * 6);
+      return { v: (1 - norm * 0.55) * (0.48 + folds * 0.44), hi: x >= seamX ? 0.92 : 0.08 };
+    }
+    return { v: Math.max(0, (y - 0.80) * 0.35), hi: 0.08 };
+  }, [242, 240, 233], [19, 19, 17], [24, 54, 216]);
+
+  paintDither('art-emblem', (x, y) => {
+    const stepY = x < 0.5 ? 0.56 : 0.30;
+    if (Math.abs(y - 0.82) < 0.05) return { v: 0.98, hi: x >= 0.5 ? 1 : 0 };
+    if (Math.abs(x - 0.5) < 0.03 && y > 0.20 && y < 0.84) return { v: 0.98, hi: 1 };
+    if (y >= stepY && y < 0.82) {
+      const norm = (y - stepY) / (0.82 - stepY);
+      return { v: 0.85 - norm * 0.42, hi: x >= 0.5 ? 0.95 : 0.05 };
+    }
+    return { v: 0, hi: 0 };
+  }, [250, 249, 245], [19, 19, 17], [24, 54, 216]);
+
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const stage = document.getElementById('deckStage');
+  const counter = document.getElementById('counter');
+  let current = 0;
+
+  function fitStage() {
+    if (window.matchMedia('print').matches) { stage.style.transform = 'none'; return; }
+    stage.style.transform = `scale(${Math.min(window.innerWidth / 1920, window.innerHeight / 1080)})`;
+  }
+
+  function showSlide(i) {
+    current = (i + slides.length) % slides.length;
+    slides.forEach((s, idx) => s.classList.toggle('active', idx === current));
+    counter.textContent = `${current + 1} / ${slides.length}`;
+  }
+
+  document.getElementById('prevBtn').addEventListener('click', () => showSlide(current - 1));
+  document.getElementById('nextBtn').addEventListener('click', () => showSlide(current + 1));
+  document.getElementById('printBtn').addEventListener('click', () => window.print());
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); showSlide(current + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); showSlide(current - 1); }
+    else if (e.key === 'Home') showSlide(0);
+    else if (e.key === 'End') showSlide(slides.length - 1);
+  });
+
+  window.addEventListener('resize', fitStage);
+  fitStage();
+</script>
+</body>
+</html>

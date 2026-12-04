@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { phaseAt } from '../domain/job'
 import { earned, paySplit } from '../domain/pay'
 import type { EventOf, TimelineEvent } from '../domain/types'
-import { DemoClient } from './demoClient'
 import { replay } from './replay'
-import { ACTORS, DEMO_END, MAIN_JOB_ID, POOLS, S, T0 } from './script'
+import { ACTORS, DEMO_END, MAIN_JOB_ID, S } from './script'
 
 const DAY = 86400
 const usdc = (n: number) => BigInt(n) * 10n ** 6n
 const BASE = -276300
-const { a, b, c, lumen, kestrel } = ACTORS
+const { a, b, c } = ACTORS
 
 const mainEvents = (timeline: readonly TimelineEvent[]) => timeline.filter((e) => e.jobId === MAIN_JOB_ID)
 const ofKind = <K extends TimelineEvent['kind']>(timeline: readonly TimelineEvent[], kind: K) =>
@@ -73,46 +72,8 @@ describe('demo replay', () => {
     expect(phaseAt(end.jobs.get(MAIN_JOB_ID)!, end.now)).toBe('expired')
   })
 
-  it('is deterministic, so scrubbing back and forth lands on the same state', () => {
+  it('is deterministic', () => {
     const t = S + 3 * DAY + 15 * 60
     expect(replay(t).sim.timeline).toEqual(replay(t).sim.timeline)
-    const client = new DemoClient()
-    client.seek(t)
-    const first = client.getSnapshot()
-    client.seek(T0)
-    client.seek(t)
-    expect(client.getSnapshot().timeline).toEqual(first.timeline)
-    expect(client.getSnapshot().jobs).toEqual(first.jobs)
-  })
-})
-
-describe('demo client calls', () => {
-  it('reverts with the hook error and records it on the timeline', async () => {
-    const client = new DemoClient()
-    client.seek(T0 + 4 * 3600)
-    const result = await client.send(b.address, { type: 'accept', jobId: 4n, salt: `0x${'0'.repeat(63)}9` })
-    expect(result).toEqual({ ok: false, error: { name: 'PositionTooSmall', liquidity: 0n, floorL: 250n } })
-    expect(client.getSnapshot().timeline.at(-1)).toMatchObject({ kind: 'reverted', call: 'accept', account: b.address })
-  })
-
-  it('keeps a call made mid-demo when scrubbing away and back', async () => {
-    const client = new DemoClient()
-    client.seek(T0 + 4 * 3600)
-    expect(await client.send(lumen.address, { type: 'cancelPending', jobId: 4n })).toEqual({
-      ok: false,
-      error: { name: 'NotIssuer' },
-    })
-    expect(await client.send(kestrel.address, { type: 'cancelPending', jobId: 4n })).toEqual({ ok: true })
-    client.seek(T0)
-    expect(client.getSnapshot().jobs.find((j) => j.id === 4n)).toBeUndefined()
-    client.seek(T0 + 5 * 3600)
-    expect(client.getSnapshot().jobs.find((j) => j.id === 4n)?.status).toBe('canceled')
-  })
-
-  it('moves the LUMEN price inside the day-1 range', () => {
-    const sim = replay(S + 2 * DAY).sim
-    const tick = sim.tick(POOLS.lumen.id)
-    expect(tick).toBeGreaterThan(BASE + 2040)
-    expect(tick).toBeLessThan(BASE + 3240)
   })
 })

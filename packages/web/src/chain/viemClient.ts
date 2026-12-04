@@ -1,4 +1,7 @@
 import {
+  BaseError,
+  HttpRequestError,
+  RpcRequestError,
   createPublicClient,
   createWalletClient,
   custom,
@@ -6,11 +9,17 @@ import {
   defineChain,
   encodeAbiParameters,
   hexToBigInt,
+  getAddress,
   http,
+  isAddress,
+  zeroHash,
   keccak256,
   zeroAddress,
   type Abi,
   type Chain,
+  type ContractFunctionName,
+  type ContractFunctionParameters,
+  type ContractFunctionReturnType,
   type EIP1193Provider,
   type Log,
   type PublicClient,
@@ -18,9 +27,10 @@ import {
 import type { Action, ActionResult, Actor, DepthHandoffClient, Snapshot } from '../client/types'
 import { positionKey } from '../domain/job'
 import type { Address, Hex, Job, Pool, Position, StandbyEntry, TimelineEvent, Token } from '../domain/types'
-import { erc20Abi, hookAbi, hookEvents, poolManagerAbi, POOLS_SLOT, POSITIONS_OFFSET, STATUS, vaultAbi } from './abi'
+import { erc20Abi, hookAbi, hookEvents, poolInitialized, poolManagerAbi, POOLS_SLOT, POSITIONS_OFFSET, STATUS, vaultAbi } from './abi'
 import type { ChainConfig } from './config'
 import { decodeError } from './decode'
+import { LogHistory } from './logHistory'
 
 declare global {
   interface Window {
@@ -31,7 +41,14 @@ declare global {
 const POLL_MS = 6000
 const NATIVE: Omit<Token, 'address'> = { symbol: 'ETH', decimals: 18 }
 
-type Call = { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }
+type WriteMutability = 'nonpayable' | 'payable'
+type WriteCall<ContractAbi extends Abi> = {
+  [Name in ContractFunctionName<ContractAbi, WriteMutability>]:
+    ContractFunctionParameters<ContractAbi, WriteMutability, Name>
+}[ContractFunctionName<ContractAbi, WriteMutability>]
+
+type WriteAbi = typeof hookAbi | typeof vaultAbi
+type Call = WriteCall<typeof hookAbi> | WriteCall<typeof vaultAbi>
 
 const EMPTY: Snapshot = {
   now: Math.floor(Date.now() / 1000),
@@ -57,33 +74,11 @@ function signed24(word: bigint): number {
   return v >= 0x800000 ? v - 0x1000000 : v
 }
 
-type RawJob = {
-  issuer: Address
-  status: number
-  epochLength: number
-  graceWindow: number
-  poolId: Hex
-  floorL: bigint
-  width: number
-  term: number
-  startsAt: bigint
-  endsAt: bigint
-  budget: bigint
-  range: { tickLower: number; tickUpper: number }
-  pendingRange: { tickLower: number; tickUpper: number; deadline: bigint }
-  holder: Address
-  exitRequested: boolean
-  boundPosition: Hex
-  boundSalt: Hex
-  accountedVested: bigint
-  maxShiftTicks: number
-  lastRollAt: bigint
-}
-
-const ZERO_WORD = `0x${'0'.repeat(64)}` as Hex
+type RawJob = ContractFunctionReturnType<typeof hookAbi, 'view', 'getJob'>
 
 function parseJob(id: bigint, raw: RawJob): Job {
-  const status = STATUS[raw.status]
+  const status = STATUS.at(raw.status)
+  if (status === undefined) throw new Error(`Unknown job status ${raw.status}.`)
   const pending = raw.pendingRange.deadline > 0n
   return {
     id,
@@ -105,7 +100,7 @@ function parseJob(id: bigint, raw: RawJob): Job {
       ? { lower: raw.pendingRange.tickLower, upper: raw.pendingRange.tickUpper, deadline: Number(raw.pendingRange.deadline) }
       : null,
     holder: raw.holder === zeroAddress ? null : raw.holder,
-    boundPosition: raw.boundPosition === ZERO_WORD ? null : raw.boundPosition,
+    boundPosition: raw.boundPosition === zeroHash ? null : raw.boundPosition,
     boundSalt: raw.holder === zeroAddress ? null : raw.boundSalt,
     exitRequested: raw.exitRequested,
     accountedVested: raw.accountedVested,
@@ -113,6 +108,7 @@ function parseJob(id: bigint, raw: RawJob): Job {
 }
 
 type HookLog = Log<bigint, number, false, (typeof hookEvents)[number], true>
+type PoolLog = Log<bigint, number, false, NonNullable<typeof poolInitialized>, true>
 
 /** Reads jobs and logs from an RPC, and sends calls through the injected wallet. */
 export class ViemClient implements DepthHandoffClient {
@@ -123,8 +119,11 @@ export class ViemClient implements DepthHandoffClient {
   private snapshot: Snapshot = EMPTY
   private chain: Chain | null = null
   private wallet: Address | null = null
+  private provider: EIP1193Provider | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private loading: Promise<void> | null = null
+  private readonly hookHistory: LogHistory<HookLog>
+  private readonly poolHistory: LogHistory<PoolLog>
   private readonly blockTimes = new Map<bigint, number>()
   private readonly tokens = new Map<Address, Token>()
   private readonly claimJobs = new Map<Hex, bigint>()
@@ -135,6 +134,8 @@ export class ViemClient implements DepthHandoffClient {
 
   constructor(config: ChainConfig) {
     this.config = config
+    this.hookHistory = new LogHistory(config.fromBlock, config.logChunk)
+    this.poolHistory = new LogHistory(config.fromBlock, config.logChunk)
     this.public = createPublicClient({ transport: http(config.rpcUrl) })
     void this.refresh()
     this.timer = setInterval(() => void this.refresh(), POLL_MS)
@@ -156,19 +157,34 @@ export class ViemClient implements DepthHandoffClient {
     return this.wallet
   }
 
-  /** Asks the injected wallet for an account. */
-  async connect(): Promise<void> {
-    const provider = window.ethereum
-    if (!provider) throw new Error('No browser wallet found. Install one, or use demo mode.')
-    const [account] = (await provider.request({ method: 'eth_requestAccounts' })) as Address[]
-    this.wallet = account
+  /** Asks the chosen (or default injected) browser wallet for an account. */
+  async connect(injected?: EIP1193Provider): Promise<Address> {
+    const provider = injected ?? this.provider ?? window.ethereum
+    if (!provider) throw new Error('No browser wallet found. Install MetaMask, Rabby, or Rainbow.')
+    const [account] = await provider.request({ method: 'eth_requestAccounts' })
+    if (typeof account !== 'string' || !isAddress(account)) throw new Error('The wallet returned no valid account.')
+    this.provider = provider
+    this.wallet = getAddress(account)
     await this.refresh()
+    return this.wallet
+  }
+
+  disconnect(): void {
+    this.wallet = null
+    this.provider = null
+    void this.refresh()
   }
 
   refresh(): Promise<void> {
     this.loading ??= this.load()
       .catch((e: unknown) => {
-        this.snapshot = { ...this.snapshot, loadError: e instanceof Error ? e.message.split('\n')[0] : String(e) }
+        const rateLimited = e instanceof BaseError && e.walk(
+          (cause) => (cause instanceof HttpRequestError || cause instanceof RpcRequestError) && cause.status === 429,
+        )
+        const loadError = rateLimited
+          ? 'The provider is rate-limiting requests. Retrying automatically.'
+          : e instanceof Error ? e.message.split('\n')[0] : String(e)
+        this.snapshot = { ...this.snapshot, loadError }
         this.notify()
       })
       .finally(() => {
@@ -212,15 +228,6 @@ export class ViemClient implements DepthHandoffClient {
     const token = { address, symbol, decimals }
     this.tokens.set(address, token)
     return token
-  }
-
-  private async logsInChunks<T>(fetch: (fromBlock: bigint, toBlock: bigint) => Promise<T[]>, latest: bigint): Promise<T[]> {
-    const out: T[] = []
-    for (let from = this.config.fromBlock; from <= latest; from += this.config.logChunk) {
-      const to = from + this.config.logChunk - 1n < latest ? from + this.config.logChunk - 1n : latest
-      out.push(...(await fetch(from, to)))
-    }
-    return out
   }
 
   private async extsload(slot: Hex): Promise<bigint> {
@@ -301,7 +308,7 @@ export class ViemClient implements DepthHandoffClient {
           jobId: a.jobId,
           at,
           tx,
-          range: { lower: a.newLower, upper: a.newUpper },
+          range: { lower: a.tickLower, upper: a.tickUpper },
           deadline: Number(a.deadline),
           nextRollAt: Number(a.nextRollAt),
         }
@@ -343,7 +350,7 @@ export class ViemClient implements DepthHandoffClient {
     const latest = await this.public.getBlock()
     const now = Number(latest.timestamp)
 
-    const count = await this.public.readContract({ address: hook, abi: hookAbi, functionName: 'jobCount' })
+    const count = await this.public.readContract({ address: hook, abi: hookAbi, functionName: 'jobCount', blockNumber: latest.number })
     const ids = Array.from({ length: Number(count) }, (_, i) => BigInt(i + 1))
     const jobs = await Promise.all(
       ids.map(async (id) => parseJob(id, await this.public.readContract({
@@ -351,23 +358,25 @@ export class ViemClient implements DepthHandoffClient {
       }))),
     )
 
-    const logs = await this.logsInChunks(
-      (fromBlock, toBlock) => this.public.getLogs({ address: hook, events: hookEvents, fromBlock, toBlock, strict: true }),
+    const logs = await this.hookHistory.read(
       latest.number,
+      (fromBlock, toBlock) => this.public.getLogs({ address: hook, events: hookEvents, fromBlock, toBlock, strict: true }),
     )
-    const events = (await Promise.all(logs.map((log) => this.toEvent(log as HookLog)))).filter((e) => e !== null)
+    const events = (await Promise.all(logs.map((log) => this.toEvent(log)))).filter((e) => e !== null)
     const timeline = [...events, ...this.localEvents].sort((x, y) => x.at - y.at)
 
-    const initLogs = await this.logsInChunks(
+    const initialize = poolInitialized
+    if (!initialize) throw new Error('PoolManager ABI is missing Initialize.')
+    const initLogs = await this.poolHistory.read(
+      latest.number,
       (fromBlock, toBlock) =>
         this.public.getLogs({
           address: poolManager,
-          event: poolManagerAbi.find((i) => i.type === 'event' && i.name === 'Initialize')!,
+          event: initialize,
           fromBlock,
           toBlock,
           strict: true,
         }),
-      latest.number,
     )
     const pools = new Map<Hex, Pool>()
     for (const log of initLogs) {
@@ -455,9 +464,9 @@ export class ViemClient implements DepthHandoffClient {
   private callFor(actor: Address, action: Action): Call {
     const { hook } = this.config
     const vault = this.config.vault
-    const viaVault = (functionName: string, args: readonly unknown[]): Call => {
+    const vaultTarget = () => {
       if (!vault) throw new Error('Set a vault address in the network settings first.')
-      return { address: vault, abi: vaultAbi, functionName, args }
+      return { address: vault, abi: vaultAbi }
     }
     const poolKey = (poolId: Hex) => {
       const pool = this.snapshot.pools.get(poolId)
@@ -480,19 +489,19 @@ export class ViemClient implements DepthHandoffClient {
         return { address: hook, abi: hookAbi, functionName: action.type, args: [action.jobId] }
       case 'claim':
         return actor === vault
-          ? viaVault(action.type, [action.jobId])
+          ? { ...vaultTarget(), functionName: action.type, args: [action.jobId] }
           : { address: hook, abi: hookAbi, functionName: action.type, args: [action.jobId] }
       case 'deposit':
       case 'withdraw':
-        return viaVault(action.type, [poolKey(action.poolId), action.range.lower, action.range.upper, action.liquidity, action.salt])
+        return { ...vaultTarget(), functionName: action.type, args: [poolKey(action.poolId), action.range.lower, action.range.upper, action.liquidity, action.salt] }
       case 'accept':
       case 'recenter':
       case 'takeOver':
       case 'registerStandby':
-        return viaVault(action.type, [action.jobId, action.salt])
+        return { ...vaultTarget(), functionName: action.type, args: [action.jobId, action.salt] }
       case 'requestExit':
       case 'removeStandby':
-        return viaVault(action.type, [action.jobId])
+        return { ...vaultTarget(), functionName: action.type, args: [action.jobId] }
     }
   }
 
@@ -506,9 +515,10 @@ export class ViemClient implements DepthHandoffClient {
   async send(actor: Address, action: Action): Promise<ActionResult> {
     try {
       if (!this.wallet) await this.connect()
-      const account = this.wallet!
+      const account = this.wallet
+      const provider = this.provider ?? window.ethereum
+      if (!account || !provider) throw new Error('Connect a browser wallet first.')
       const chain = await this.getChain()
-      const provider = window.ethereum!
       const wallet = createWalletClient({ account, chain, transport: custom(provider) })
       if ((await wallet.getChainId()) !== chain.id) {
         try {
@@ -518,9 +528,9 @@ export class ViemClient implements DepthHandoffClient {
         }
       }
       if (action.type === 'postJob') await this.approveBudget(wallet, account, action.budget)
-      const call = this.callFor(actor, action)
-      const { request } = await this.public.simulateContract({ ...call, account, chain } as Parameters<PublicClient['simulateContract']>[0])
-      const hash = await wallet.writeContract(request as Parameters<typeof wallet.writeContract>[0])
+      const call = { ...this.callFor(actor, action), account, chain }
+      await this.public.simulateContract<WriteAbi, Call['functionName'], Call['args'], Chain, Address>(call)
+      const hash = await wallet.writeContract<WriteAbi, Call['functionName'], Call['args'], Chain>(call)
       const receipt = await this.public.waitForTransactionReceipt({ hash })
       if (receipt.status !== 'success') throw new Error('The transaction reverted after submission.')
       await this.refresh()
@@ -528,8 +538,9 @@ export class ViemClient implements DepthHandoffClient {
     } catch (e) {
       const error = decodeError(e)
       const jobId = this.jobOf(actor, action)
-      this.localEvents.push({ kind: 'reverted', jobId, at: this.snapshot.now, account: actor, call: action.type, error })
-      this.snapshot = { ...this.snapshot, timeline: [...this.snapshot.timeline, this.localEvents.at(-1)!] }
+      const event = { kind: 'reverted', jobId, at: this.snapshot.now, account: actor, call: action.type, error } satisfies TimelineEvent
+      this.localEvents.push(event)
+      this.snapshot = { ...this.snapshot, timeline: [...this.snapshot.timeline, event] }
       this.notify()
       return { ok: false, error }
     }

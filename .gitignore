@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.cloudflare/
 .env
 .env.*
 !.env.example
@@ -7,3 +8,6 @@ dist/
 
 # Local planning docs
 specs/
+DEMO.md
+
+skills*

@@ -1,37 +1,20 @@
 # Depth Handoff
 
-Depth Handoff lets token issuers pay for a liquidity floor in a Uniswap v4 pool. A curator vault binds its position for a fixed term. The vault can exit early when a successor binds a qualifying position in the same transaction. Rolling jobs shift their required range using a time-weighted tick and give the holder time to recenter.
+**Live app:** [depth.jaypopat.me](https://depth.jaypopat.me) · **Pitch deck:** [depth-handoff-deck.pdf](assets/depth-handoff-deck.pdf)
 
-## Run locally
+Depth Handoff lets token issuers pay for an enforceable liquidity floor in a Uniswap v4 pool without taking custody of anyone's position. A curator vault binds a position it owns directly in `PoolManager`, and the hook vetoes any withdrawal below the floor in `beforeRemoveLiquidity`. Rolling jobs follow the pool's time-weighted tick each epoch, and a vault can exit mid-term once a separately funded successor takes over the obligation in the same transaction.
 
-Install Foundry, Bun, and jq. Initialize the pinned dependencies and start the web app.
+## Live testnet verification
 
-```sh
-git submodule update --init --recursive
-bun install --frozen-lockfile
-bun run dev
-```
+Verified on December 3, 2026 across **Unichain Sepolia (1301)** and **Reactive Lasna (5318007)**. Lasna scheduled and delivered a cron-triggered range roll for job #1, then automatically handed the job off from Vault A to Vault B after Vault A requested an exit.
 
-The app opens in a simulated replay. Use **Next event** to follow the handoff or switch acting accounts to try the issuer and vault controls.
-
-To broadcast the same lifecycle on a local chain, start `anvil` in a separate terminal and run the scenario.
-
-```sh
-bash packages/contracts/script/anvil-demo.sh
-```
-
-The script deploys a PoolManager, reward token, pool, hook and three reference vaults. It checks the withdrawal veto, recenters after a roll, skips a standby vault that dropped below the floor, and verifies that the two holders receive the full 9,000 RWD. Anvil block timestamps can move the split by a few seconds of pay around the 3,000/6,000 target.
-
-For a chain-backed walkthrough, pass `--setup-only` to leave the job active. Copy the printed values into **Network and wallet**. A local wallet can use a development account from your disposable Anvil instance. The simulator and Anvil flows are independent, so replay controls remain available when you return to the simulated view.
-
-| Command | Coverage |
+| Evidence | Explorer |
 | --- | --- |
-| `bun run test` | Hook, vault, fuzz, invariant and Reactive tests |
-| `forge test --root packages/reactive` | Reactive schedules, proxy authorization and simulated callback delivery |
-| `bun run --filter @depth-handoff/web test` | Web replay, pay and error decoding |
-| `bun run build` | Workspace builds |
-
-See the [five-minute demo script](DEMO.md) for a recording sequence.
+| Depth Handoff hook (Unichain Sepolia) | [0x109b…0240](https://sepolia.uniscan.xyz/address/0x109b7028f8cB3c754D429a92cBD5C3ec3C920240) |
+| Reactive subscriber (Lasna) | [0x727c…aBed](https://lasna.reactscan.net/address/0x727cA785c7d3617A7EDaB534056A7f2Ba948aBed) |
+| Callback receiver (Unichain Sepolia) | [0x6B8A…1fE8](https://sepolia.uniscan.xyz/address/0x6B8A30e003E0fB9eaD5Be4D3fAa452F0Ae911fE8) |
+| Cron-triggered roll (ticks −120 to 1080) | [0x3be7…bcb9](https://sepolia.uniscan.xyz/tx/0x3be75e3d5297099b7a32a796a983749403c710ecd5b8ae90d6180afcd7f0bcb9) |
+| Exit-triggered handoff (Vault A -> Vault B) | [0xb90e…2ca9](https://sepolia.uniscan.xyz/tx/0xb90e7463a2d66822cfd32da01c42f86c7ec75bc1be06156b67f54c38f79d2ca9) |
 
 ## Architecture
 
@@ -39,9 +22,9 @@ See the [five-minute demo script](DEMO.md) for a recording sequence.
 flowchart LR
     I[Issuer] -->|Escrow reward| H[Depth Handoff hook]
     A[Reference vault A] -->|Deposit and bind| P[Uniswap v4 PoolManager]
-    B[Reference vault B] -->|Register funded position| H
-    P -->|beforeRemoveLiquidity check| H
-    P -->|afterSwap tick| H
+    B[Reference vault B] -->|Register standby| H
+    P -->|beforeRemoveLiquidity floor check| H
+    P -->|afterSwap TWAP tick| H
     H -->|Accepted, Rolled, ExitRequested| R[Reactive Lasna]
     C[Lasna cron] --> R
     R -->|Callback request| D[Unichain Sepolia callback proxy]
@@ -53,56 +36,65 @@ flowchart LR
 
 | Package | Responsibility |
 | --- | --- |
-| [contracts](packages/contracts) | Hook, time-weighted tick observation, reward escrow, standby queue and reference vault |
-| [reactive](packages/reactive) | Lasna event subscription, roll scheduling and authenticated callback receiver |
-| [web](packages/web) | Job board, timeline, price chart, pay split, issuer and vault controls |
+| [packages/contracts](packages/contracts) | Hook, single-slot TWAP observation, reward escrow, standby queue, and reference curator vault |
+| [packages/reactive](packages/reactive) | Lasna event subscription, cron roll scheduler, and dual-authenticated callback receiver |
+| [packages/web](packages/web) | Interactive job board, stepped range chart, daily coverage, vault floor meters, pay split, and EIP-6963 browser wallet connection |
 
-The Solidity projects pin [OpenZeppelin Uniswap Hooks](https://github.com/OpenZeppelin/uniswap-hooks), [Uniswap v4](https://github.com/Uniswap/v4-core), [forge-std](https://github.com/foundry-rs/forge-std), and [Reactive Omni](https://github.com/Reactive-Network/reactive-lib-omni).
+Pinned dependencies: [OpenZeppelin Uniswap Hooks](https://github.com/OpenZeppelin/uniswap-hooks), [Uniswap v4](https://github.com/Uniswap/v4-core), [forge-std](https://github.com/foundry-rs/forge-std), and [Reactive Omni](https://github.com/Reactive-Network/reactive-lib-omni).
 
-## Partner integrations
+## Run locally
 
-**Reactive Network** listens for exit and roll scheduling events from Unichain Sepolia. An `ExitRequested` event asks the destination callback to call `fillExit`. A Lasna cron event checks scheduled deadlines and asks for `roll` when due. The callback authenticates the destination proxy and the injected Reactive contract address. For funding and network semantics, see the [Reactive contracts guide](https://dev.reactive.network/reactive-contracts), [callback guide](https://dev.reactive.network/callback-contracts), and [fee and funding guide](https://dev.reactive.network/economy).
-
-### Live testnet verification
-
-On December 3, 2026, Lasna scheduled and delivered a roll for job #1, then filled its exit after Vault B registered a qualifying position. Both Unichain transactions went through the Reactive callback proxy.
-
-| Evidence | Explorer |
-| --- | --- |
-| Depth Handoff hook on Unichain Sepolia | [Hook address](https://sepolia.uniscan.xyz/address/0x109b7028f8cB3c754D429a92cBD5C3ec3C920240) |
-| Reactive contract on Lasna | [Reactive address](https://lasna.reactscan.net/address/0x727cA785c7d3617A7EDaB534056A7f2Ba948aBed) |
-| Callback receiver on Unichain Sepolia | [Callback address](https://sepolia.uniscan.xyz/address/0x6B8A30e003E0fB9eaD5Be4D3fAa452F0Ae911fE8) |
-| Cron-triggered roll to ticks −120 through 1080 | [Roll transaction](https://sepolia.uniscan.xyz/tx/0x3be75e3d5297099b7a32a796a983749403c710ecd5b8ae90d6180afcd7f0bcb9) |
-| Exit-triggered handoff from Vault A to Vault B | [Handoff transaction](https://sepolia.uniscan.xyz/tx/0xb90e7463a2d66822cfd32da01c42f86c7ec75bc1be06156b67f54c38f79d2ca9) |
-
-### Testnet deployment
-
-Use a signer you control with Unichain Sepolia ETH and Lasna test REACT. Run each script once without `--broadcast` to simulate it on the target RPC. Then add `--broadcast` with your Foundry signer flags. The deployment is ordered because each stage uses an address produced by the previous stage.
-
-| Order | Script and signature | Network and inputs |
-| --- | --- | --- |
-| 1 | `packages/contracts/script/DeployDepthHandoff.s.sol:DeployDepthHandoff`, `run()` | Unichain Sepolia (1301). Set `DEPTH_POOL_MANAGER` to `0x00b036b58a818b1bc34d502d3fe730db729e62ac` and `DEPTH_REWARD_TOKEN` to your reward ERC-20 address. |
-| 2 | `packages/reactive/script/DeployReactive.s.sol:DeployReactive`, `deployReactive()` | Lasna (5318007). Set `DEPTH_HOOK` and `DEPTH_REACTIVE_FUNDING` in wei. The default demo subscription is `Cron100(uint256)`. |
-| 3 | Same Reactive script, `deployCallback()` | Unichain Sepolia. Set `DEPTH_HOOK`, `DEPTH_REACTIVE`, and `DEPTH_CALLBACK_FUNDING` in wei. The default proxy is `0x775c9B990ADe401060B78D0e98684eEf8d2466C1`. |
-| 4 | Same Reactive script, `linkCallback()` | Lasna. Set `DEPTH_REACTIVE` and `DEPTH_CALLBACK`. Use the signer from step 2. |
-
-Run Foundry from the appropriate package, for example:
+Requires Foundry, Bun, and `jq`.
 
 ```sh
-cd packages/reactive
-forge script script/DeployReactive.s.sol:DeployReactive \
-  --sig 'deployReactive()' --rpc-url https://lasna-rpc.rnk.dev/
+git submodule update --init --recursive
+bun install --frozen-lockfile
+bun run dev
 ```
 
-Use `initializePool()` on `DeployDepthHandoff` to initialize a 0.3% pool with tick spacing 60. Set `DEPTH_HOOK`, the two ERC-20 addresses in ascending order as `DEPTH_TOKEN_0` and `DEPTH_TOKEN_1`, and `DEPTH_INITIAL_TICK` if the starting tick should differ from zero. Use `deployVault()` with `DEPTH_HOOK` and `DEPTH_VAULT_OWNER` for each vault, then fund the vault addresses with both pool tokens.
+The app opens in **Demo** mode with seeded jobs backed by the full hook model: open any vault's `⋯` menu to test a `BelowFloor` withdrawal veto or request an exit and watch handoff settle immediately. Switch the top bar to **Testnet** (or click **Connect** with any EIP-6963 browser wallet) to read and interact with the live Unichain Sepolia deployment.
 
-Connect the app using the hook's deployment block. Post and accept a rolling job after linking the callback so Lasna can see `Accepted`. Use a short epoch for the network smoke test. Observe a cron-triggered `Rolled`, prepare a funded standby position in the required range, then submit `requestExit`. Verify that the callback transaction emits `HandedOff` and record both destination transaction hashes.
+To run the full lifecycle on a local Anvil chain, start `anvil` in a separate terminal and run:
 
-The [testnet scenario script](packages/contracts/script/TestnetScenario.s.sol) can deploy mock tokens, a pool, and demo vaults with `seed()`. Use `startJob()` after the callback is linked and funded, and `requestHandoff()` after the first Reactive roll.
+```sh
+bash packages/contracts/script/anvil-demo.sh
+```
+
+The script deploys a `PoolManager`, reward token, pool, hook, and three reference vaults, verifies the `BelowFloor` withdrawal veto, rolls and recenters the range, skips an underfunded standby vault, and settles the exact `9,000 RWD` payout across both holders. Pass `--setup-only` to leave the job active and paste the printed addresses into **Receipts -> Use a custom RPC or wallet**.
+
+| Command | Coverage |
+| --- | --- |
+| `bun run test` | ABI check, hook/vault unit, fuzz, invariant, and Reactive tests |
+| `bun run --filter @depth-handoff/web test` | Web domain, pay split, sandbox, and error decoding tests |
+| `bun run --filter @depth-handoff/web lint` | Web linter (`oxlint`) |
+| `bun run build` | Production workspace build |
+| `bun run generate:abi` | Regenerate typed web ABI via Wagmi CLI Foundry plugin |
+| `cd packages/web && cf deploy dist` | Deploy static frontend to Cloudflare Workers (`depth.jaypopat.me`) |
+
+## Partner integration: Reactive Network
+
+**Reactive Network** handles both epoch rolls and automated exit handoffs across Lasna and Unichain Sepolia:
+
+- `DepthHandoffReactive` on Lasna subscribes to `Accepted`, `Rolled`, `ExitRequested`, and `Cron` ticks (`Cron100` for demo, `Cron1000` for longer epochs).
+- Because Reactive contracts cannot read destination storage, it learns `nextRollAt` strictly from hook logs, paginates scheduled jobs per cron tick with a rotating cursor, caps retries, and never reverts inside `react()`.
+- `DepthHandoffCallback` on Unichain Sepolia enforces both `onlyServiceProvider` (callback proxy) and `onlyCallbackSender` (injected Lasna reactive contract address) before forwarding `roll` or `fillExit`.
+
+### Reproducing the testnet deployment
+
+Deploy in order (each stage uses addresses from the previous stage) using a signer funded with Unichain Sepolia ETH and Lasna test REACT. Simulate each command without `--broadcast` first.
+
+| Order | Script & signature | Network & inputs |
+| --- | --- | --- |
+| 1 | `packages/contracts/script/DeployDepthHandoff.s.sol:DeployDepthHandoff`, `run()` | Unichain Sepolia (1301). `DEPTH_POOL_MANAGER=0x00b036b58a818b1bc34d502d3fe730db729e62ac`, `DEPTH_REWARD_TOKEN`. |
+| 2 | `packages/reactive/script/DeployReactive.s.sol:DeployReactive`, `deployReactive()` | Lasna (5318007). `DEPTH_HOOK`, `DEPTH_REACTIVE_FUNDING`. |
+| 3 | Same script, `deployCallback()` | Unichain Sepolia. `DEPTH_HOOK`, `DEPTH_REACTIVE`, `DEPTH_CALLBACK_FUNDING` (default proxy `0x775c9B990ADe401060B78D0e98684eEf8d2466C1`). |
+| 4 | Same script, `linkCallback()` | Lasna. `DEPTH_REACTIVE`, `DEPTH_CALLBACK` (same signer as step 2). |
+
+`packages/contracts/script/TestnetScenario.s.sol` can deploy mock tokens, a pool, and demo vaults via `seed()`, start a rolling job with `startJob()` once the callback is linked and funded, and trigger handoff with `requestHandoff()` after the first Reactive roll.
 
 ## Limits
 
-- The hook enforces liquidity in the bound range. The pool price can still move outside it between rolls, or remain outside after a large move because the TWAP and maximum tick shift limit how quickly the range follows.
-- Exact-transfer ERC-20 rewards are required. Fee-on-transfer rewards revert at posting and rebasing rewards are unsupported.
-- The reference vault shows a possible curator integration. Issuer demand and production vault adoption remain unproven.
-- Standby fill reads positions in registration order. Long queues increase callback gas, and eligible successors can still use `takeOver` directly.
+- The hook enforces liquidity inside the job's current range. Spot price can still move outside the band between rolls or exceed `maxShiftTicks` during sharp moves.
+- Exact-transfer ERC-20 rewards are required; fee-on-transfer tokens revert on `postJob` and rebasing tokens are unsupported.
+- Existing v4 curator modules such as Arrakis's standard module reject pools with `beforeRemoveLiquidity` hooks; `ReferenceVault` demonstrates a direct-`PoolManager` curator integration.
+- Standby fill walks registrations in FIFO order; eligible successors can always call `takeOver` directly.

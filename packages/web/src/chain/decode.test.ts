@@ -32,7 +32,7 @@ describe('decodeRevertData', () => {
   })
 
   it('has copy for every spec error', () => {
-    for (const name of ['BelowFloor', 'NotHolder', 'NotPending', 'NotActive', 'PositionTooSmall', 'PositionAlreadyBound', 'WrongRange', 'NoExitOpen', 'TooEarlyToRoll', 'BadParams']) {
+    for (const name of ['BelowFloor', 'NotHolder', 'NotPending', 'NotActive', 'PositionTooSmall', 'PositionAlreadyBound', 'NoPendingRange', 'NoExitOpen', 'TooEarlyToRoll', 'BadParams']) {
       expect(ERROR_NAMES).toContain(name)
       expect(errorAbi.some((e) => e.name === name)).toBe(true)
     }
@@ -50,5 +50,12 @@ describe('parseChainConfig', () => {
   it('defaults to the Unichain Sepolia PoolManager', () => {
     const parsed = parseChainConfig({ rpcUrl: 'http://127.0.0.1:8545', hook: HOOK, fromBlock: '12' })
     expect(parsed).toMatchObject({ ok: true, config: { poolManager: '0x00B036B58a818B1BC34d502D3fE730Db729e62AC', fromBlock: 12n, vault: null } })
+  })
+
+  it('respects the public Unichain Sepolia log range limit', () => {
+    const config = { rpcUrl: 'https://sepolia.unichain.org/', hook: HOOK }
+    expect(parseChainConfig(config)).toMatchObject({ ok: true, config: { logChunk: 1000n } })
+    expect(parseChainConfig({ ...config, logChunk: '10000' })).toMatchObject({ ok: true, config: { logChunk: 1000n } })
+    expect(parseChainConfig({ ...config, logChunk: '250' })).toMatchObject({ ok: true, config: { logChunk: 250n } })
   })
 })

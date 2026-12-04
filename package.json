@@ -3,8 +3,13 @@
   "private": true,
   "workspaces": ["packages/*"],
   "scripts": {
+    "generate:abi": "wagmi generate",
+    "check:abi": "bash packages/web/scripts/check-abi.sh",
     "build": "bun run --filter '*' build",
-    "test": "bun run --filter '@depth-handoff/contracts' test && bun run --filter '@depth-handoff/reactive' test",
+    "test": "bun run check:abi && bun run --filter '@depth-handoff/contracts' test && bun run --filter '@depth-handoff/reactive' test",
     "dev": "bun run --filter '@depth-handoff/web' dev"
+  },
+  "devDependencies": {
+    "@wagmi/cli": "2.10.1"
   }
 }
